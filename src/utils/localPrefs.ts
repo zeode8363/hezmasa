@@ -98,3 +98,41 @@ export function clearRecentSearches(): void {
     // Ignore
   }
 }
+
+const ACTOR_ID_KEY = 'hezma-actor-id';
+const REPORTED_TARGETS_KEY = 'hezma-reported-targets';
+
+export function getOrCreateClientActorId(): string {
+  try {
+    const existing = window.localStorage.getItem(ACTOR_ID_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{12,64}$/.test(existing)) {
+      return existing;
+    }
+  } catch {
+    // Ignore
+  }
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(20);
+  globalThis.crypto.getRandomValues(bytes);
+  let generated = 'hz_';
+  for (const b of bytes) {
+    generated += alphabet[b % alphabet.length];
+  }
+  try {
+    window.localStorage.setItem(ACTOR_ID_KEY, generated);
+  } catch {
+    // Ignore
+  }
+  return generated;
+}
+
+export function isTargetReportedLocally(targetType: string, targetId: string): boolean {
+  return readStringSet(REPORTED_TARGETS_KEY).has(`${targetType}_${targetId}`);
+}
+
+export function markTargetReportedLocally(targetType: string, targetId: string): void {
+  const set = readStringSet(REPORTED_TARGETS_KEY);
+  set.add(`${targetType}_${targetId}`);
+  writeStringSet(REPORTED_TARGETS_KEY, set);
+}
+

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { History, PenLine, Search, Shield, Trash2, X } from 'lucide-react';
+import { fetchPublicMessages, togglePublicLike } from '../lib/firestore-service.ts';
 import type { PublicMessage } from '../types.ts';
 import {
   addRecentSearch,
@@ -83,25 +84,18 @@ export function HomeFeedView({
       setError(null);
 
       try {
-        const params = new URLSearchParams({
+        const res = await fetchPublicMessages({
           sort,
-          limit: '18',
-          offset: String(offset),
+          queryText: debouncedQuery,
+          offset,
+          pageSize: 18,
+          showTrendingNames,
         });
-        if (debouncedQuery) {
-          params.set('q', debouncedQuery);
-        }
-        const res = await fetch(`/api/messages?${params.toString()}`);
-        const json = await res.json();
-        if (!res.ok) {
-          setError(json.error || 'تعذر تحميل الرسائل');
-          return;
-        }
-        const incoming: PublicMessage[] = json.messages ?? [];
+        const incoming = res.messages;
         setMessages((prev) => (append ? [...prev, ...incoming] : incoming));
-        setHasMore(Boolean(json.hasMore));
-        if (!append && Array.isArray(json.trendingNames)) {
-          setTrendingNames(json.trendingNames);
+        setHasMore(res.hasMore);
+        if (!append) {
+          setTrendingNames(res.trendingNames);
         }
 
         const nextLiked: Record<string, boolean> = {};
@@ -109,14 +103,15 @@ export function HomeFeedView({
           nextLiked[m.id] = isMessageLikedLocally(m.id);
         }
         setLikedMap((prev) => (append ? { ...prev, ...nextLiked } : nextLiked));
-      } catch {
-        setError('حدث خطأ في الاتصال بالخادم');
+      } catch (err) {
+        console.error('Failed to fetch messages from Firestore:', err);
+        setError('تعذر تحميل الرسائل من قاعدة البيانات حالياً');
       } finally {
         setLoading(false);
         setLoadingMore(false);
       }
     },
-    [sort, debouncedQuery],
+    [sort, debouncedQuery, showTrendingNames],
   );
 
   useEffect(() => {
@@ -138,21 +133,15 @@ export function HomeFeedView({
     setMessageLikedLocally(msg.id, nextLiked);
 
     try {
-      const res = await fetch('/api/likes/toggle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetType: 'message', targetId: msg.id }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        setLikedMap((prev) => ({ ...prev, [msg.id]: json.liked }));
-        setMessages((prev) =>
-          prev.map((m) => (m.id === msg.id ? { ...m, likesCount: json.likesCount } : m)),
-        );
-        setMessageLikedLocally(msg.id, json.liked);
-      }
+      const result = await togglePublicLike('message', msg.id);
+      setLikedMap((prev) => ({ ...prev, [msg.id]: result.liked }));
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, likesCount: result.likesCount } : m)),
+      );
+      setMessageLikedLocally(msg.id, result.liked);
     } catch {
       setLikedMap((prev) => ({ ...prev, [msg.id]: prevLiked }));
+      setMessageLikedLocally(msg.id, prevLiked);
     }
   };
 

@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Flag, Heart, MessageCircle, Share2, ShieldCheck } from 'lucide-react';
+import {
+  createPublicReply,
+  fetchSingleMessageByCode,
+  togglePublicLike,
+} from '../lib/firestore-service.ts';
 import { formatRelativeArabic } from '../shared/arabic.ts';
 import type { PublicMessage, PublicReply } from '../types.ts';
 import {
@@ -51,21 +56,16 @@ export function SingleMessageView({
     setLoading(true);
     setNotFound(false);
     try {
-      const res = await fetch(`/api/messages/${encodeURIComponent(shortCode)}`);
-      if (res.status === 404) {
+      const data = await fetchSingleMessageByCode(shortCode);
+      if (!data.message) {
         setNotFound(true);
         return;
       }
-      const json = await res.json();
-      if (!res.ok || !json.message) {
-        setNotFound(true);
-        return;
-      }
-      setMessage(json.message);
-      setReplies(json.replies ?? []);
-      setLikedMsg(isMessageLikedLocally(json.message.id));
+      setMessage(data.message);
+      setReplies(data.replies);
+      setLikedMsg(isMessageLikedLocally(data.message.id));
       const replyLikeMap: Record<string, boolean> = {};
-      for (const r of json.replies ?? []) {
+      for (const r of data.replies) {
         replyLikeMap[r.id] = isReplyLikedLocally(r.id);
       }
       setLikedReplies(replyLikeMap);
@@ -92,19 +92,13 @@ export function SingleMessageView({
     setMessageLikedLocally(message.id, nextLiked);
 
     try {
-      const res = await fetch('/api/likes/toggle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetType: 'message', targetId: message.id }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        setLikedMsg(json.liked);
-        setMessage((m) => (m ? { ...m, likesCount: json.likesCount } : m));
-        setMessageLikedLocally(message.id, json.liked);
-      }
+      const result = await togglePublicLike('message', message.id);
+      setLikedMsg(result.liked);
+      setMessage((m) => (m ? { ...m, likesCount: result.likesCount } : m));
+      setMessageLikedLocally(message.id, result.liked);
     } catch {
       setLikedMsg(prevLiked);
+      setMessageLikedLocally(message.id, prevLiked);
     }
   };
 
@@ -120,21 +114,15 @@ export function SingleMessageView({
     setReplyLikedLocally(replyId, nextLiked);
 
     try {
-      const res = await fetch('/api/likes/toggle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetType: 'reply', targetId: replyId }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        setLikedReplies((prev) => ({ ...prev, [replyId]: json.liked }));
-        setReplies((prev) =>
-          prev.map((r) => (r.id === replyId ? { ...r, likesCount: json.likesCount } : r)),
-        );
-        setReplyLikedLocally(replyId, json.liked);
-      }
+      const result = await togglePublicLike('reply', replyId);
+      setLikedReplies((prev) => ({ ...prev, [replyId]: result.liked }));
+      setReplies((prev) =>
+        prev.map((r) => (r.id === replyId ? { ...r, likesCount: result.likesCount } : r)),
+      );
+      setReplyLikedLocally(replyId, result.liked);
     } catch {
       setLikedReplies((prev) => ({ ...prev, [replyId]: prevLiked }));
+      setReplyLikedLocally(replyId, prevLiked);
     }
   };
 
@@ -149,33 +137,25 @@ export function SingleMessageView({
 
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/messages/${encodeURIComponent(shortCode)}/replies`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          body: trimmed,
-          website,
-          startedAt,
-          turnstileToken,
-        }),
+      const result = await createPublicReply({
+        shortCode,
+        body: trimmed,
+        website,
+        startedAt,
+        turnstileToken,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setReplyError(json.error || 'تعذر نشر الرد');
-        return;
-      }
 
       setReplyBody('');
       setStartedAt(Date.now());
-      if (json.pendingReview) {
+      if (result.pendingReview) {
         showToast('تم استلام ردك وهو بانتظار المراجعة');
-      } else if (json.reply) {
-        setReplies((prev) => [...prev, json.reply]);
+      } else {
+        setReplies((prev) => [...prev, result.reply]);
         setMessage((m) => (m ? { ...m, repliesCount: m.repliesCount + 1 } : m));
         showToast('تمت إضافة ردك المجهول');
       }
-    } catch {
-      setReplyError('تعذر الاتصال بالخادم');
+    } catch (err) {
+      setReplyError(err instanceof Error ? err.message : 'تعذر نشر الرد');
     } finally {
       setSubmitting(false);
     }

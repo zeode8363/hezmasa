@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Flag, X } from 'lucide-react';
+import { submitPublicReport } from '../lib/firestore-service.ts';
 import { REPORT_REASONS } from '../shared/arabic.ts';
 import type { ThemeMode } from '../utils/localPrefs.ts';
 import { TurnstileWidget } from './TurnstileWidget.tsx';
@@ -25,33 +26,24 @@ export function ReportModal({ target, onClose, turnstileSiteKey, theme }: Report
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch('/api/reports', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetType: target.type,
-          targetId: target.id,
-          reason,
-          note: note.trim() || undefined,
-          turnstileToken,
-        }),
+      const outcome = await submitPublicReport({
+        targetType: target.type,
+        targetId: target.id,
+        reason,
+        note: note.trim() || undefined,
+        turnstileToken,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        showToast(json.error || 'تعذر إرسال البلاغ', 'error');
-        return;
-      }
-      if (json.alreadyReported) {
+      if (outcome.alreadyReported) {
         showToast('لقد قمت بالإبلاغ عن هذا المحتوى مسبقاً');
-      } else if (json.autoHidden) {
+      } else if (outcome.autoHidden) {
         showToast('تم استلام البلاغ وإخفاء المحتوى تلقائياً للمراجعة');
       } else {
         showToast('شكراً لك، تم استلام البلاغ وسيتم مراجعته');
       }
       setNote('');
       onClose();
-    } catch {
-      showToast('تعذر الاتصال بالخادم', 'error');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر إرسال البلاغ', 'error');
     } finally {
       setSubmitting(false);
     }

@@ -1,0 +1,500 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        (
+          request.auth.token.email == 'zeode8363@gmail.com' ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    // --- Validation Blueprints (Synchronized with firebase-blueprint.json) ---
+    function isValidShortCodePattern(code) {
+      return code is string &&
+        code.size() >= 6 &&
+        code.size() <= 10 &&
+        code.matches('^[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz]{6,10}$');
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll([
+          'shortCode', 'recipientName', 'recipientNameNormalized', 'searchPrefixes',
+          'body', 'cardStyle', 'status', 'isPinned',
+          'likesCount', 'repliesCount', 'reportsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'shortCode', 'recipientName', 'recipientNameNormalized', 'searchPrefixes',
+          'body', 'cardStyle', 'status', 'isPinned',
+          'likesCount', 'repliesCount', 'reportsCount', 'senderToken', 'editedByAdminAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidShortCodePattern(data.shortCode) &&
+        data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 50 &&
+        data.recipientNameNormalized is string && data.recipientNameNormalized.size() >= 2 && data.recipientNameNormalized.size() <= 60 &&
+        data.searchPrefixes is list && data.searchPrefixes.size() >= 1 && data.searchPrefixes.size() <= 25 &&
+        data.searchPrefixes[0] is string && data.searchPrefixes[0].size() <= 60 &&
+        data.body is string && data.body.size() >= 5 && data.body.size() <= 1200 &&
+        data.cardStyle in ['default', 'classic', 'dark'] &&
+        data.status in ['published', 'pending', 'under_review', 'hidden', 'deleted'] &&
+        data.isPinned is bool &&
+        data.likesCount is int && data.likesCount >= 0 &&
+        data.repliesCount is int && data.repliesCount >= 0 &&
+        data.reportsCount is int && data.reportsCount >= 0 &&
+        (!('senderToken' in data) || (data.senderToken is string && data.senderToken.size() <= 64)) &&
+        (!('editedByAdminAt' in data) || data.editedByAdminAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReply(data) {
+      return data.keys().hasAll([
+          'messageId', 'body', 'status', 'likesCount', 'reportsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messageId', 'body', 'status', 'likesCount', 'reportsCount', 'senderToken', 'editedByAdminAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidShortCodePattern(data.messageId) &&
+        data.body is string && data.body.size() >= 2 && data.body.size() <= 600 &&
+        data.status in ['published', 'pending', 'under_review', 'hidden', 'deleted'] &&
+        data.likesCount is int && data.likesCount >= 0 &&
+        data.reportsCount is int && data.reportsCount >= 0 &&
+        (!('senderToken' in data) || (data.senderToken is string && data.senderToken.size() <= 64)) &&
+        (!('editedByAdminAt' in data) || data.editedByAdminAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLike(data) {
+      return data.keys().hasAll(['targetId', 'actorId', 'createdAt']) &&
+        data.keys().hasOnly(['targetId', 'actorId', 'createdAt']) &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.targetId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.actorId is string && data.actorId.size() >= 8 && data.actorId.size() <= 64 &&
+        data.actorId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['targetType', 'targetId', 'reason', 'note', 'status', 'createdAt']) &&
+        data.targetType in ['message', 'reply'] &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.targetId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.reason in ['abuse', 'inappropriate', 'pii', 'spam', 'other'] &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
+        data.status in ['open', 'resolved', 'dismissed'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBlockedWord(data) {
+      return data.keys().hasAll(['term', 'normalizedTerm', 'matchType', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['term', 'normalizedTerm', 'matchType', 'active', 'createdAt']) &&
+        data.term is string && data.term.size() >= 1 && data.term.size() <= 80 &&
+        data.normalizedTerm is string && data.normalizedTerm.size() >= 1 && data.normalizedTerm.size() <= 80 &&
+        data.matchType in ['contains', 'exact', 'regex'] &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBannedHash(data) {
+      return data.keys().hasAll(['hash', 'reason', 'createdAt']) &&
+        data.keys().hasOnly(['hash', 'reason', 'createdAt']) &&
+        data.hash is string && data.hash.size() >= 8 && data.hash.size() <= 128 &&
+        data.hash.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll([
+          'preModerationEnabled', 'autoHideReportThreshold', 'showTrendingNames',
+          'submissionsEnabled', 'maxMessageLength', 'maxReplyLength', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'preModerationEnabled', 'autoHideReportThreshold', 'showTrendingNames',
+          'submissionsEnabled', 'maxMessageLength', 'maxReplyLength', 'updatedAt'
+        ]) &&
+        data.preModerationEnabled is bool &&
+        data.autoHideReportThreshold is int && data.autoHideReportThreshold >= 1 && data.autoHideReportThreshold <= 50 &&
+        data.showTrendingNames is bool &&
+        data.submissionsEnabled is bool &&
+        data.maxMessageLength is int && data.maxMessageLength >= 100 && data.maxMessageLength <= 1200 &&
+        data.maxReplyLength is int && data.maxReplyLength >= 50 && data.maxReplyLength <= 600 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminTotp(data) {
+      return data.keys().hasAll(['uid', 'totpSecretEncrypted', 'totpEnabled', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'totpSecretEncrypted', 'totpEnabled', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.totpSecretEncrypted is string && data.totpSecretEncrypted.size() >= 10 && data.totpSecretEncrypted.size() <= 512 &&
+        data.totpEnabled is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['adminUserId', 'action', 'targetType', 'targetId', 'createdAt']) &&
+        data.keys().hasOnly(['adminUserId', 'action', 'targetType', 'targetId', 'createdAt']) &&
+        data.adminUserId is string && data.adminUserId.size() >= 1 && data.adminUserId.size() <= 128 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 40 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 200 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Startup connection check document
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    // One-time initial seed sentinel
+    match /seed_meta/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if isAdmin();
+      allow create: if isValidId(docId) &&
+        docId == 'initial_v1' &&
+        !exists(/databases/$(database)/documents/seed_meta/initial_v1) &&
+        incoming().keys().hasAll(['seeded', 'createdAt']) &&
+        incoming().keys().hasOnly(['seeded', 'createdAt']) &&
+        incoming().seeded == true &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Public anonymous messages (keyed by unambiguous shortCode)
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId) && (resource == null || existing().status == 'published' || isAdmin());
+      allow list: if existing().status == 'published' || isAdmin();
+
+      allow create: if isValidId(messageId) &&
+        isValidMessage(incoming()) &&
+        !('editedByAdminAt' in incoming()) &&
+        incoming().shortCode == messageId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().status in ['published', 'pending'] &&
+            incoming().isPinned == false &&
+            incoming().likesCount == 0 &&
+            incoming().repliesCount == 0 &&
+            incoming().reportsCount == 0
+          )
+        );
+
+      allow update: if isValidId(messageId) &&
+        isValidMessage(incoming()) &&
+        incoming().shortCode == existing().shortCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status == 'published' &&
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+                (
+                  incoming().likesCount == existing().likesCount + 1 ||
+                  (existing().likesCount > 0 && incoming().likesCount == existing().likesCount - 1)
+                )
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['repliesCount', 'updatedAt']) &&
+                incoming().repliesCount == existing().repliesCount + 1
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['reportsCount', 'status', 'updatedAt']) &&
+                incoming().reportsCount == existing().reportsCount + 1 &&
+                incoming().status in ['published', 'under_review']
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    // Single-level anonymous replies tied to parent /messages/{messageId}
+    match /replies/{replyId} {
+      allow get: if isValidId(replyId) && (resource == null || existing().status == 'published' || isAdmin());
+      allow list: if existing().status == 'published' || isAdmin();
+
+      allow create: if isValidId(replyId) &&
+        isValidReply(incoming()) &&
+        !('editedByAdminAt' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/messages/$(incoming().messageId)) &&
+        get(/databases/$(database)/documents/messages/$(incoming().messageId)).data.status == 'published' &&
+        (
+          incoming().status != 'published' ||
+          getAfter(/databases/$(database)/documents/messages/$(incoming().messageId)).data.repliesCount ==
+            get(/databases/$(database)/documents/messages/$(incoming().messageId)).data.repliesCount + 1
+        ) &&
+        (
+          isAdmin() ||
+          (
+            incoming().status in ['published', 'pending'] &&
+            incoming().likesCount == 0 &&
+            incoming().reportsCount == 0
+          )
+        );
+
+      allow update: if isValidId(replyId) &&
+        isValidReply(incoming()) &&
+        incoming().messageId == existing().messageId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status == 'published' &&
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+                (
+                  incoming().likesCount == existing().likesCount + 1 ||
+                  (existing().likesCount > 0 && incoming().likesCount == existing().likesCount - 1)
+                )
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['reportsCount', 'status', 'updatedAt']) &&
+                incoming().reportsCount == existing().reportsCount + 1 &&
+                incoming().status in ['published', 'under_review']
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(replyId) && isAdmin();
+    }
+
+    // Atomic message likes
+    match /message_likes/{likeId} {
+      allow get: if isValidId(likeId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(likeId) &&
+        isValidLike(incoming()) &&
+        incoming().createdAt == request.time &&
+        likeId == incoming().targetId + '_' + incoming().actorId &&
+        exists(/databases/$(database)/documents/messages/$(incoming().targetId)) &&
+        get(/databases/$(database)/documents/messages/$(incoming().targetId)).data.status == 'published' &&
+        getAfter(/databases/$(database)/documents/messages/$(incoming().targetId)).data.likesCount ==
+          get(/databases/$(database)/documents/messages/$(incoming().targetId)).data.likesCount + 1;
+
+      allow update: if false;
+
+      allow delete: if isValidId(likeId) &&
+        (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/messages/$(existing().targetId)) &&
+            getAfter(/databases/$(database)/documents/messages/$(existing().targetId)).data.likesCount ==
+              get(/databases/$(database)/documents/messages/$(existing().targetId)).data.likesCount - 1
+          )
+        );
+    }
+
+    // Atomic reply likes
+    match /reply_likes/{likeId} {
+      allow get: if isValidId(likeId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(likeId) &&
+        isValidLike(incoming()) &&
+        incoming().createdAt == request.time &&
+        likeId == incoming().targetId + '_' + incoming().actorId &&
+        exists(/databases/$(database)/documents/replies/$(incoming().targetId)) &&
+        get(/databases/$(database)/documents/replies/$(incoming().targetId)).data.status == 'published' &&
+        getAfter(/databases/$(database)/documents/replies/$(incoming().targetId)).data.likesCount ==
+          get(/databases/$(database)/documents/replies/$(incoming().targetId)).data.likesCount + 1;
+
+      allow update: if false;
+
+      allow delete: if isValidId(likeId) &&
+        (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/replies/$(existing().targetId)) &&
+            getAfter(/databases/$(database)/documents/replies/$(existing().targetId)).data.likesCount ==
+              get(/databases/$(database)/documents/replies/$(existing().targetId)).data.likesCount - 1
+          )
+        );
+    }
+
+    // Moderation reports queue (admin read-only, atomic public create)
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time &&
+        (
+          (
+            incoming().targetType == 'message' &&
+            exists(/databases/$(database)/documents/messages/$(incoming().targetId)) &&
+            get(/databases/$(database)/documents/messages/$(incoming().targetId)).data.status == 'published' &&
+            getAfter(/databases/$(database)/documents/messages/$(incoming().targetId)).data.reportsCount ==
+              get(/databases/$(database)/documents/messages/$(incoming().targetId)).data.reportsCount + 1
+          ) ||
+          (
+            incoming().targetType == 'reply' &&
+            exists(/databases/$(database)/documents/replies/$(incoming().targetId)) &&
+            get(/databases/$(database)/documents/replies/$(incoming().targetId)).data.status == 'published' &&
+            getAfter(/databases/$(database)/documents/replies/$(incoming().targetId)).data.reportsCount ==
+              get(/databases/$(database)/documents/replies/$(incoming().targetId)).data.reportsCount + 1
+          )
+        );
+
+      allow update: if isValidId(reportId) &&
+        isAdmin() &&
+        isValidReport(incoming()) &&
+        incoming().targetType == existing().targetType &&
+        incoming().targetId == existing().targetId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // Active blocked words (evaluated on resource.data.active)
+    match /blocked_words/{wordId} {
+      allow get: if isValidId(wordId) && (resource == null || existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(wordId) &&
+        isAdmin() &&
+        isValidBlockedWord(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(wordId) &&
+        isAdmin() &&
+        isValidBlockedWord(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['term', 'normalizedTerm', 'matchType', 'active']);
+      allow delete: if isValidId(wordId) && isAdmin();
+    }
+
+    // Banned hashes (non-listable by public)
+    match /banned_hashes/{hashId} {
+      allow get: if isValidId(hashId);
+      allow list: if isAdmin();
+      allow create: if isValidId(hashId) &&
+        isAdmin() &&
+        isValidBannedHash(incoming()) &&
+        incoming().hash == hashId &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(hashId) &&
+        isAdmin() &&
+        isValidBannedHash(incoming()) &&
+        incoming().hash == existing().hash &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['reason']);
+      allow delete: if isValidId(hashId) && isAdmin();
+    }
+
+    // Site settings (/site_settings/public)
+    match /site_settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'public' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId) &&
+        isAdmin() &&
+        isValidSiteSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) &&
+        isAdmin() &&
+        isValidSiteSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'preModerationEnabled', 'autoHideReportThreshold', 'showTrendingNames',
+          'submissionsEnabled', 'maxMessageLength', 'maxReplyLength', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Admin RBAC allowlist
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) &&
+        isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(uid) &&
+        isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Strictly owner-isolated admin TOTP secret storage
+    match /admin_totp/{uid} {
+      allow get: if isValidId(uid) && isAdmin() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isValidId(uid) &&
+        isAdmin() &&
+        request.auth.uid == uid &&
+        isValidAdminTotp(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) &&
+        isAdmin() &&
+        request.auth.uid == uid &&
+        isValidAdminTotp(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['totpSecretEncrypted', 'totpEnabled', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Immutable admin audit logs
+    match /admin_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) &&
+        isAdmin() &&
+        isValidAuditLog(incoming()) &&
+        incoming().adminUserId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

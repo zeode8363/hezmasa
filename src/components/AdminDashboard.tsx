@@ -18,55 +18,32 @@ import {
   Sliders,
   Trash2,
 } from 'lucide-react';
+import {
+  adminAddBanHash,
+  adminAddBlockedWord,
+  adminBulkActionMessages,
+  adminDeleteBanHash,
+  adminDeleteBlockedWord,
+  adminDeleteReply,
+  adminExportData,
+  adminResolveReport,
+  adminSaveSiteSettings,
+  adminUpdateMessage,
+  fetchAdminAnalytics,
+  fetchAdminMessagesAndReplies,
+  fetchAdminModerationData,
+  fetchAdminReports,
+  getAdminTotpDoc,
+  saveAdminTotpDoc,
+  type AdminMessageRow,
+  type AdminReplyRow,
+  type AdminReportRow,
+  type AdminSettingsData,
+} from '../lib/firestore-service.ts';
 import { adminFetch, auth, logOut, signInWithGoogle } from '../lib/firebase.ts';
 import { formatRelativeArabic } from '../shared/arabic.ts';
 import { LegalPages } from './LegalPages.tsx';
 import { useToast } from './Toast.tsx';
-
-interface AdminMessageRow {
-  id: string;
-  shortCode: string;
-  recipientName: string;
-  body: string;
-  cardStyle: string;
-  status: string;
-  isPinned: boolean;
-  likesCount: number;
-  repliesCount: number;
-  reportsCount: number;
-  senderHash: string;
-  createdAt: string;
-}
-
-interface AdminReplyRow {
-  id: string;
-  messageId: string;
-  body: string;
-  status: string;
-  likesCount: number;
-  reportsCount: number;
-  senderHash: string;
-  createdAt: string;
-}
-
-interface AdminReportRow {
-  id: string;
-  targetType: 'message' | 'reply';
-  targetId: string;
-  reason: string;
-  note: string | null;
-  status: string;
-  createdAt: string;
-}
-
-interface AdminSettingsData {
-  preModerationEnabled: boolean;
-  autoHideReportThreshold: number;
-  showTrendingNames: boolean;
-  submissionsEnabled: boolean;
-  maxMessageLength: number;
-  maxReplyLength: number;
-}
 
 export function AdminDashboard({
   slug,
@@ -86,11 +63,13 @@ export function AdminDashboard({
     role: string;
     totpEnabled: boolean;
     totpVerified: boolean;
+    totpSecretEncrypted: string | null;
   } | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [totpSessionToken, setTotpSessionToken] = useState<string | null>(null);
   const [totpSetupInfo, setTotpSetupInfo] = useState<{
     secret: string;
+    encryptedSecret: string;
     otpauthUri: string;
   } | null>(null);
   const [totpCodeInput, setTotpCodeInput] = useState('');
@@ -128,8 +107,8 @@ export function AdminDashboard({
 
   const [modData, setModData] = useState<{
     settings: AdminSettingsData;
-    blockedWords: Array<{ id: number; term: string; matchType: string }>;
-    bannedHashes: Array<{ id: number; hash: string; reason: string; expiresAt: string | null }>;
+    blockedWords: Array<{ id: string; term: string; matchType: string }>;
+    bannedHashes: Array<{ id: string; hash: string; reason: string; createdAt: string }>;
     auditLogs: Array<{
       id: string;
       action: string;
@@ -148,7 +127,18 @@ export function AdminDashboard({
   // 1. Verify admin slug against backend
   useEffect(() => {
     fetch(`/api/admin/route-check/${encodeURIComponent(slug)}`)
-      .then((res) => setRouteAllowed(res.ok))
+      .then((res) => {
+        const isJson = res.headers.get('content-type')?.includes('application/json');
+        if (isJson) {
+          setRouteAllowed(res.ok);
+        } else {
+          const fallbackSlug =
+            (import.meta as { env?: Record<string, string | undefined> }).env?.[
+              'VITE_ADMIN_ROUTE_SLUG'
+            ]?.trim() || 'ops-hezma';
+          setRouteAllowed(slug === fallbackSlug);
+        }
+      })
       .catch(() => setRouteAllowed(false));
   }, [slug]);
 
@@ -165,7 +155,7 @@ export function AdminDashboard({
     return () => unsub();
   }, []);
 
-  // 3. Load admin session status
+  // 3. Load admin session status & Firestore encrypted TOTP record
   const checkAdminSession = useCallback(async () => {
     if (!firebaseUser) return;
     setSessionError(null);
@@ -177,7 +167,14 @@ export function AdminDashboard({
         setAdminSession(null);
         return;
       }
-      setAdminSession(json);
+      const totpDoc = await getAdminTotpDoc(firebaseUser.uid);
+      setAdminSession({
+        email: json.email,
+        role: json.role,
+        totpEnabled: totpDoc.totpEnabled,
+        totpVerified: Boolean(json.totpVerified) && totpDoc.totpEnabled,
+        totpSecretEncrypted: totpDoc.totpSecretEncrypted,
+      });
     } catch {
       setSessionError('تعذر التحقق من صلاحيات الإدارة');
     }
@@ -190,6 +187,7 @@ export function AdminDashboard({
   }, [routeAllowed, firebaseUser, checkAdminSession]);
 
   const handleInitTotpSetup = async () => {
+    if (!firebaseUser) return;
     setTotpBusy(true);
     try {
       const res = await adminFetch('/api/admin/totp/setup', { method: 'POST' });
@@ -198,6 +196,10 @@ export function AdminDashboard({
         showToast(json.error || 'تعذر تهيئة المصادقة الثنائية', 'error');
         return;
       }
+      await saveAdminTotpDoc(firebaseUser.uid, json.encryptedSecret, false);
+      setAdminSession((prev) =>
+        prev ? { ...prev, totpSecretEncrypted: json.encryptedSecret } : prev,
+      );
       setTotpSetupInfo(json);
     } finally {
       setTotpBusy(false);
@@ -206,16 +208,26 @@ export function AdminDashboard({
 
   const handleVerifyTotp = async (e: FormEvent) => {
     e.preventDefault();
+    if (!firebaseUser) return;
+    const encryptedSecret = totpSetupInfo?.encryptedSecret ?? adminSession?.totpSecretEncrypted;
+    if (!encryptedSecret) {
+      showToast('يرجى تهيئة المصادقة الثنائية أولاً', 'error');
+      return;
+    }
     setTotpBusy(true);
     try {
       const res = await adminFetch('/api/admin/totp/verify', {
         method: 'POST',
-        body: JSON.stringify({ code: totpCodeInput }),
+        body: JSON.stringify({ code: totpCodeInput, encryptedSecret }),
       });
       const json = await res.json();
       if (!res.ok) {
         showToast(json.error || 'رمز التحقق غير صحيح', 'error');
         return;
+      }
+      if (!adminSession?.totpEnabled) {
+        await saveAdminTotpDoc(firebaseUser.uid, encryptedSecret, true);
+        setAdminSession((prev) => (prev ? { ...prev, totpEnabled: true } : prev));
       }
       setTotpSessionToken(json.totpSessionToken);
       setTotpCodeInput('');
@@ -226,35 +238,30 @@ export function AdminDashboard({
     }
   };
 
-  // Fetch tab data
+  // Fetch tab data directly from Firestore
   const loadOverview = useCallback(async () => {
     if (!totpSessionToken) return;
-    const res = await adminFetch('/api/admin/analytics', {}, totpSessionToken);
-    if (res.ok) setAnalytics(await res.json());
+    const data = await fetchAdminAnalytics();
+    setAnalytics(data);
   }, [totpSessionToken]);
 
   const loadMessages = useCallback(async () => {
     if (!totpSessionToken) return;
-    const params = new URLSearchParams({ status: msgStatusFilter });
-    if (msgSearch.trim()) params.set('q', msgSearch.trim());
-    const res = await adminFetch(`/api/admin/messages?${params.toString()}`, {}, totpSessionToken);
-    if (res.ok) {
-      const json = await res.json();
-      setMsgList(json.messages ?? []);
-      setReplyList(json.replies ?? []);
-    }
+    const data = await fetchAdminMessagesAndReplies(msgSearch, msgStatusFilter);
+    setMsgList(data.messages);
+    setReplyList(data.replies);
   }, [totpSessionToken, msgSearch, msgStatusFilter]);
 
   const loadReports = useCallback(async () => {
     if (!totpSessionToken) return;
-    const res = await adminFetch('/api/admin/reports', {}, totpSessionToken);
-    if (res.ok) setReportsData(await res.json());
+    const data = await fetchAdminReports();
+    setReportsData(data);
   }, [totpSessionToken]);
 
   const loadModeration = useCallback(async () => {
     if (!totpSessionToken) return;
-    const res = await adminFetch('/api/admin/moderation', {}, totpSessionToken);
-    if (res.ok) setModData(await res.json());
+    const data = await fetchAdminModerationData();
+    setModData(data);
   }, [totpSessionToken]);
 
   useEffect(() => {
@@ -423,152 +430,92 @@ export function AdminDashboard({
     );
   }
 
-  // Admin Helper Actions
+  // Admin Helper Actions (Firestore direct)
   const handleStatusChange = async (id: string, status: string) => {
-    const res = await adminFetch(
-      `/api/admin/messages/${id}`,
-      { method: 'PATCH', body: JSON.stringify({ status }) },
-      totpSessionToken,
-    );
-    if (res.ok) {
-      showToast('تم تحديث حالة الرسالة');
-      loadMessages();
-    }
+    await adminUpdateMessage(id, { status });
+    showToast('تم تحديث حالة الرسالة');
+    loadMessages();
   };
 
   const handleTogglePin = async (msg: AdminMessageRow) => {
-    const res = await adminFetch(
-      `/api/admin/messages/${msg.id}`,
-      { method: 'PATCH', body: JSON.stringify({ isPinned: !msg.isPinned }) },
-      totpSessionToken,
-    );
-    if (res.ok) {
-      showToast(msg.isPinned ? 'تم إلغاء التثبيت' : 'تم تثبيت الرسالة');
-      loadMessages();
-    }
+    await adminUpdateMessage(msg.id, { isPinned: !msg.isPinned });
+    showToast(msg.isPinned ? 'تم إلغاء التثبيت' : 'تم تثبيت الرسالة');
+    loadMessages();
   };
 
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
     if (!editingMsg) return;
-    const res = await adminFetch(
-      `/api/admin/messages/${editingMsg.id}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ recipientName: editName, body: editBody }),
-      },
-      totpSessionToken,
-    );
-    if (res.ok) {
-      showToast('تم حفظ التعديلات');
-      setEditingMsg(null);
-      loadMessages();
-    }
+    await adminUpdateMessage(editingMsg.id, { recipientName: editName, body: editBody });
+    showToast('تم حفظ التعديلات');
+    setEditingMsg(null);
+    loadMessages();
   };
 
   const handleBulkAction = async (action: string) => {
     if (selectedIds.size === 0) return;
-    const res = await adminFetch(
-      '/api/admin/messages/bulk',
-      {
-        method: 'POST',
-        body: JSON.stringify({ ids: Array.from(selectedIds), action }),
-      },
-      totpSessionToken,
-    );
-    if (res.ok) {
-      showToast(`تم تنفيذ الإجراء على ${selectedIds.size} رسالة`);
-      setSelectedIds(new Set());
-      loadMessages();
-    }
+    await adminBulkActionMessages(Array.from(selectedIds), action);
+    showToast(`تم تنفيذ الإجراء على ${selectedIds.size} رسالة`);
+    setSelectedIds(new Set());
+    loadMessages();
   };
 
   const handleDeleteReply = async (replyId: string) => {
-    const res = await adminFetch(
-      `/api/admin/replies/${replyId}`,
-      { method: 'DELETE' },
-      totpSessionToken,
-    );
-    if (res.ok) {
-      showToast('تم حذف الرد');
-      loadMessages();
-    }
+    await adminDeleteReply(replyId);
+    showToast('تم حذف الرد');
+    loadMessages();
   };
 
-  const handleResolveReport = async (reportId: string, action: string) => {
-    const res = await adminFetch(
-      `/api/admin/reports/${reportId}/resolve`,
-      { method: 'POST', body: JSON.stringify({ action }) },
-      totpSessionToken,
-    );
-    if (res.ok) {
-      showToast('تمت معالجة البلاغ');
-      loadReports();
-    }
+  const handleResolveReport = async (
+    rep: AdminReportRow,
+    action: 'dismiss_restore' | 'hide' | 'delete' | 'ban_sender',
+  ) => {
+    await adminResolveReport(rep, action);
+    showToast('تمت معالجة البلاغ');
+    loadReports();
   };
 
   const handleSaveSettings = async (next: AdminSettingsData) => {
-    const res = await adminFetch(
-      '/api/admin/settings',
-      { method: 'PUT', body: JSON.stringify(next) },
-      totpSessionToken,
-    );
-    if (res.ok) {
-      showToast('تم حفظ إعدادات المنصة');
-      loadModeration();
-    }
+    await adminSaveSiteSettings(next);
+    showToast('تم حفظ إعدادات المنصة');
+    loadModeration();
   };
 
   const handleAddBlockedWord = async (e: FormEvent) => {
     e.preventDefault();
     if (!newWordTerm.trim()) return;
-    const res = await adminFetch(
-      '/api/admin/blocked-words',
-      {
-        method: 'POST',
-        body: JSON.stringify({ term: newWordTerm, matchType: newWordMatchType }),
-      },
-      totpSessionToken,
-    );
-    if (res.ok) {
-      setNewWordTerm('');
-      showToast('تمت إضافة الكلمة المحظورة');
-      loadModeration();
-    }
+    await adminAddBlockedWord(newWordTerm, newWordMatchType);
+    setNewWordTerm('');
+    showToast('تمت إضافة الكلمة المحظورة');
+    loadModeration();
   };
 
   const handleAddBanHash = async (e: FormEvent) => {
     e.preventDefault();
     if (!newBanHash.trim()) return;
-    const res = await adminFetch(
-      '/api/admin/banned-hashes',
-      {
-        method: 'POST',
-        body: JSON.stringify({ hash: newBanHash, reason: newBanReason || 'مخالفة' }),
-      },
-      totpSessionToken,
-    );
-    if (res.ok) {
+    try {
+      await adminAddBanHash(newBanHash, newBanReason || 'مخالفة');
       setNewBanHash('');
       setNewBanReason('');
       showToast('تم حظر التوقيع');
       loadModeration();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر إضافة الحظر', 'error');
     }
   };
 
   const handleExport = async (format: 'csv' | 'json') => {
-    const res = await adminFetch(`/api/admin/export?format=${format}`, {}, totpSessionToken);
-    if (!res.ok) {
+    try {
+      const blob = await adminExportData(format);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `hezma-export.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
       showToast('تعذر التصدير', 'error');
-      return;
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `hezma-export.${format}`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   return (
@@ -949,7 +896,7 @@ export function AdminDashboard({
                     <div className="flex flex-wrap gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => handleResolveReport(rep.id, 'dismiss_restore')}
+                        onClick={() => handleResolveReport(rep, 'dismiss_restore')}
                         className="px-3 py-1.5 rounded-lg border border-[#EAE4E0] text-xs font-semibold flex items-center gap-1 cursor-pointer"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -957,21 +904,21 @@ export function AdminDashboard({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleResolveReport(rep.id, 'hide')}
+                        onClick={() => handleResolveReport(rep, 'hide')}
                         className="px-3 py-1.5 rounded-lg border border-[#EAE4E0] text-xs font-semibold cursor-pointer"
                       >
                         إخفاء المحتوى
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleResolveReport(rep.id, 'delete')}
+                        onClick={() => handleResolveReport(rep, 'delete')}
                         className="px-3 py-1.5 rounded-lg border border-[#EAE4E0] text-xs font-semibold text-red-600 cursor-pointer"
                       >
                         حذف المحتوى
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleResolveReport(rep.id, 'ban_sender')}
+                        onClick={() => handleResolveReport(rep, 'ban_sender')}
                         className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
                       >
                         <Ban className="w-3.5 h-3.5" />
@@ -1074,11 +1021,7 @@ export function AdminDashboard({
                   <button
                     type="button"
                     onClick={async () => {
-                      await adminFetch(
-                        `/api/admin/blocked-words/${w.id}`,
-                        { method: 'DELETE' },
-                        totpSessionToken,
-                      );
+                      await adminDeleteBlockedWord(w.id);
                       loadModeration();
                     }}
                     className="text-red-600 cursor-pointer"
@@ -1098,7 +1041,7 @@ export function AdminDashboard({
                 type="text"
                 value={newBanHash}
                 onChange={(e) => setNewBanHash(e.target.value)}
-                placeholder="HMAC Hash..."
+                placeholder="Actor Token / Hash..."
                 dir="ltr"
                 className="w-full min-h-[38px] px-3 rounded-xl border border-[#EAE4E0] dark:border-[#2D2125] text-xs font-mono"
               />
@@ -1130,11 +1073,7 @@ export function AdminDashboard({
                   <button
                     type="button"
                     onClick={async () => {
-                      await adminFetch(
-                        `/api/admin/banned-hashes/${b.id}`,
-                        { method: 'DELETE' },
-                        totpSessionToken,
-                      );
+                      await adminDeleteBanHash(b.id);
                       loadModeration();
                     }}
                     className="text-red-600 shrink-0 cursor-pointer"

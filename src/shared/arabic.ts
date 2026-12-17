@@ -123,3 +123,36 @@ export const REPORT_REASONS = [
   { value: 'spam', label: 'إعلان أو سبام' },
   { value: 'other', label: 'أخرى' },
 ] as const;
+
+export function buildNameSearchTokens(recipientName: string, maxTokens = 25): string[] {
+  const normalized = normalizeName(recipientName);
+  if (!normalized) return [];
+
+  const seen = new Set<string>();
+  const add = (val: string) => {
+    const trimmed = val.trim();
+    if (trimmed.length >= 2 && trimmed.length <= 60 && seen.size < maxTokens) {
+      seen.add(trimmed);
+    }
+  };
+
+  add(normalized);
+  const words = normalized.split(/\s+/).filter(Boolean);
+  for (const w of words) {
+    add(w);
+  }
+  for (const w of words) {
+    for (let len = 2; len <= Math.min(w.length, 10); len++) {
+      add(w.slice(0, len));
+    }
+  }
+  for (let len = 2; len <= Math.min(normalized.length, 14); len++) {
+    add(normalized.slice(0, len));
+  }
+
+  if (seen.size === 0) {
+    seen.add(normalized.slice(0, 60));
+  }
+  return Array.from(seen).slice(0, maxTokens);
+}
+

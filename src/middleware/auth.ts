@@ -1,19 +1,16 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { eq } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { db } from '../db/index.ts';
-import { users } from '../db/schema.ts';
 import { getHashSecret } from '../server/security.ts';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
-  dbUser?: typeof users.$inferSelect;
+  adminEmail?: string;
 }
 
 function getAllowlistedEmails(): Set<string> {
-  const raw = process.env['ADMIN_ALLOWLIST_EMAILS'] ?? '';
+  const raw = process.env['ADMIN_ALLOWLIST_EMAILS'] ?? 'zeode8363@gmail.com';
   return new Set(
     raw
       .split(',')
@@ -63,68 +60,21 @@ export const requireAdminAuth = async (
   }
 
   try {
+    // adminAuth.verifyIdToken works without IAM permissions on Google-hosted projects
     const decoded = await adminAuth.verifyIdToken(token);
-    req.user = decoded;
-
     const email = (decoded.email ?? '').toLowerCase();
     const allowlist = getAllowlistedEmails();
 
-    const existingRows = await db.select().from(users).where(eq(users.uid, decoded.uid));
-    let dbUser = existingRows[0];
-
-    if (!dbUser) {
-      // Check if any admin already exists in the system
-      const existingAdmins = await db.select({ id: users.id }).from(users).where(eq(users.role, 'admin'));
-      const isAllowlisted = allowlist.size > 0 ? allowlist.has(email) : existingAdmins.length === 0;
-      const role = isAllowlisted ? 'admin' : 'user';
-      const inserted = await db
-        .insert(users)
-        .values({ uid: decoded.uid, email: decoded.email ?? '', role })
-        .onConflictDoUpdate({
-          target: users.uid,
-          set: { email: decoded.email ?? '' },
-        })
-        .returning();
-      dbUser = inserted[0];
-    } else if (allowlist.size > 0 && allowlist.has(email) && dbUser.role !== 'admin') {
-      const updated = await db
-        .update(users)
-        .set({ role: 'admin' })
-        .where(eq(users.uid, decoded.uid))
-        .returning();
-      dbUser = updated[0];
-    }
-
-    if (!dbUser || dbUser.role !== 'admin') {
+    if (!decoded.email_verified || !email || !allowlist.has(email)) {
       res.status(403).json({ error: 'صلاحيات الإدارة مطلوبة للوصول إلى هذه اللوحة' });
       return;
     }
 
-    req.dbUser = dbUser;
+    req.user = decoded;
+    req.adminEmail = decoded.email ?? email;
     next();
   } catch (error) {
     console.error('Admin auth verification failed:', error);
     res.status(401).json({ error: 'انتهت جلسة الدخول أو الرمز غير صالح' });
   }
-};
-
-export const requireAdminTotp = (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction,
-): void => {
-  if (!req.dbUser || !req.user) {
-    res.status(401).json({ error: 'غير مصرح' });
-    return;
-  }
-  const totpToken = req.headers['x-admin-totp-session'];
-  const headerValue = Array.isArray(totpToken) ? totpToken[0] : totpToken;
-  if (!req.dbUser.totpEnabled || !verifyTotpSessionToken(headerValue, req.user.uid)) {
-    res.status(403).json({
-      error: 'التحقق الثنائي (2FA) مطلوب للمتابعة',
-      code: 'TOTP_REQUIRED',
-    });
-    return;
-  }
-  next();
 };

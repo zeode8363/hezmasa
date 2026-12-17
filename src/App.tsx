@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { ComposeModal } from './components/ComposeModal.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Footer } from './components/Footer.tsx';
 import { Header } from './components/Header.tsx';
 import { HomeFeedView } from './components/HomeFeedView.tsx';
@@ -9,6 +10,7 @@ import { ReportModal } from './components/ReportModal.tsx';
 import { ShareCardModal } from './components/ShareCardModal.tsx';
 import { SingleMessageView } from './components/SingleMessageView.tsx';
 import { ToastProvider } from './components/Toast.tsx';
+import { getPublicSiteConfig } from './lib/firestore-service.ts';
 import { isValidShortCode } from './shared/arabic.ts';
 import type { PublicMessage, SitePublicConfig } from './types.ts';
 import { applyTheme, getSavedTheme, type ThemeMode } from './utils/localPrefs.ts';
@@ -35,11 +37,8 @@ function AppShell() {
   });
 
   useEffect(() => {
-    fetch('/api/config')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data) setConfig(data);
-      })
+    getPublicSiteConfig()
+      .then((data) => setConfig(data))
       .catch(() => {});
   }, []);
 
@@ -199,8 +198,10 @@ function AppShell() {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <AppShell />
-    </ToastProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <AppShell />
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }

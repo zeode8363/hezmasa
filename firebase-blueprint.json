@@ -1,0 +1,482 @@
+{
+  "entities": {
+    "Message": {
+      "title": "Message",
+      "description": "An anonymous message addressed to a specific recipient name.",
+      "type": "object",
+      "properties": {
+        "shortCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz]{6,10}$",
+          "description": "URL-safe Base62 short code excluding ambiguous characters."
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50,
+          "description": "Display recipient name."
+        },
+        "recipientNameNormalized": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Arabic/Latin normalized recipient name for strict name-only search."
+        },
+        "searchPrefixes": {
+          "type": "array",
+          "description": "Bounded normalized recipient name tokens and prefixes (max 25 items)."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1200,
+          "description": "Anonymous message text body."
+        },
+        "cardStyle": {
+          "type": "string",
+          "enum": ["default", "classic", "dark"],
+          "description": "Editorial card visual style."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["published", "pending", "under_review", "hidden", "deleted"],
+          "description": "Moderation visibility status."
+        },
+        "isPinned": {
+          "type": "boolean",
+          "description": "Whether the message is pinned by admin."
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Total like count."
+        },
+        "repliesCount": {
+          "type": "integer",
+          "description": "Total published replies count."
+        },
+        "reportsCount": {
+          "type": "integer",
+          "description": "Total open report count."
+        },
+        "senderToken": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Pseudonymous non-PII daily token for moderation banning."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        },
+        "editedByAdminAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional timestamp when edited by admin."
+        }
+      },
+      "required": [
+        "shortCode",
+        "recipientName",
+        "recipientNameNormalized",
+        "searchPrefixes",
+        "body",
+        "cardStyle",
+        "status",
+        "isPinned",
+        "likesCount",
+        "repliesCount",
+        "reportsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Reply": {
+      "title": "Reply",
+      "description": "Single-level anonymous reply on a published message.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz]{6,10}$",
+          "description": "Parent message shortCode ID."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 600,
+          "description": "Anonymous reply content."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["published", "pending", "under_review", "hidden", "deleted"],
+          "description": "Moderation visibility status."
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Total reply like count."
+        },
+        "reportsCount": {
+          "type": "integer",
+          "description": "Total open report count."
+        },
+        "senderToken": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Pseudonymous non-PII daily token."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "messageId",
+        "body",
+        "status",
+        "likesCount",
+        "reportsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LikeRecord": {
+      "title": "LikeRecord",
+      "description": "Atomic like marker preventing duplicate toggles per actor token.",
+      "type": "object",
+      "properties": {
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent message or reply document ID."
+        },
+        "actorId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Anonymous browser token."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["targetId", "actorId", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Abuse or PII report against a message or reply.",
+      "type": "object",
+      "properties": {
+        "targetType": {
+          "type": "string",
+          "enum": ["message", "reply"],
+          "description": "Target entity type."
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target document ID."
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["abuse", "inappropriate", "pii", "spam", "other"],
+          "description": "Report category."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional reporter note."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "resolved", "dismissed"],
+          "description": "Triage status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["targetType", "targetId", "reason", "status", "createdAt"]
+    },
+    "BlockedWord": {
+      "title": "BlockedWord",
+      "description": "Moderation blocked term rule.",
+      "type": "object",
+      "properties": {
+        "term": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display term."
+        },
+        "normalizedTerm": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Normalized moderation term."
+        },
+        "matchType": {
+          "type": "string",
+          "enum": ["contains", "exact", "regex"],
+          "description": "Matching mode."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether rule is active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["term", "normalizedTerm", "matchType", "active", "createdAt"]
+    },
+    "BannedHash": {
+      "title": "BannedHash",
+      "description": "Banned pseudonymous sender token.",
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Banned actor hash."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Reason for ban."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["hash", "reason", "createdAt"]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Platform moderation and behavior configuration.",
+      "type": "object",
+      "properties": {
+        "preModerationEnabled": {
+          "type": "boolean",
+          "description": "Require admin approval before public listing."
+        },
+        "autoHideReportThreshold": {
+          "type": "integer",
+          "description": "Number of open reports to auto-hide content."
+        },
+        "showTrendingNames": {
+          "type": "boolean",
+          "description": "Show trending recipient names section."
+        },
+        "submissionsEnabled": {
+          "type": "boolean",
+          "description": "Allow new public submissions."
+        },
+        "maxMessageLength": {
+          "type": "integer",
+          "description": "Maximum allowed message characters."
+        },
+        "maxReplyLength": {
+          "type": "integer",
+          "description": "Maximum allowed reply characters."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "preModerationEnabled",
+        "autoHideReportThreshold",
+        "showTrendingNames",
+        "submissionsEnabled",
+        "maxMessageLength",
+        "maxReplyLength",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized admin record keyed by Firebase UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Verified Google email of admin."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Admin role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "AdminTotpConfig": {
+      "title": "AdminTotpConfig",
+      "description": "Server-encrypted TOTP 2FA secret state for an admin UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Owner admin UID."
+        },
+        "totpSecretEncrypted": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 512,
+          "description": "AES-256-GCM encrypted TOTP secret."
+        },
+        "totpEnabled": {
+          "type": "boolean",
+          "description": "Whether 2FA enrollment is verified."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp."
+        }
+      },
+      "required": ["uid", "totpSecretEncrypted", "totpEnabled", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable admin moderation audit log entry.",
+      "type": "object",
+      "properties": {
+        "adminUserId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Admin UID performing the action."
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Action identifier."
+        },
+        "targetType": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Target collection or entity type."
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Target document ID or summary."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["adminUserId", "action", "targetType", "targetId", "createdAt"]
+    },
+    "SeedMeta": {
+      "title": "SeedMeta",
+      "description": "One-time initial editorial seed guard document.",
+      "type": "object",
+      "properties": {
+        "seeded": {
+          "type": "boolean",
+          "description": "Whether initial editorial messages were seeded."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp."
+        }
+      },
+      "required": ["seeded", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Public and moderated anonymous messages keyed by shortCode."
+    },
+    "/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/Reply" },
+      "description": "Single-level anonymous replies tied to a message."
+    },
+    "/message_likes/{likeId}": {
+      "schema": { "$ref": "#/entities/LikeRecord" },
+      "description": "Deduplicated message likes atomically paired with message likesCount."
+    },
+    "/reply_likes/{likeId}": {
+      "schema": { "$ref": "#/entities/LikeRecord" },
+      "description": "Deduplicated reply likes atomically paired with reply likesCount."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Private moderation reports queue (admin read-only)."
+    },
+    "/blocked_words/{wordId}": {
+      "schema": { "$ref": "#/entities/BlockedWord" },
+      "description": "Active moderation blocked words."
+    },
+    "/banned_hashes/{hashId}": {
+      "schema": { "$ref": "#/entities/BannedHash" },
+      "description": "Banned pseudonymous actor hashes (non-listable by public)."
+    },
+    "/site_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Global platform moderation and limits configuration (/site_settings/public)."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin user allowlist documents."
+    },
+    "/admin_totp/{uid}": {
+      "schema": { "$ref": "#/entities/AdminTotpConfig" },
+      "description": "Encrypted TOTP configuration strictly isolated to the owning admin UID."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable admin action audit log."
+    },
+    "/seed_meta/{docId}": {
+      "schema": { "$ref": "#/entities/SeedMeta" },
+      "description": "One-time initial editorial seed guard sentinel."
+    }
+  }
+}

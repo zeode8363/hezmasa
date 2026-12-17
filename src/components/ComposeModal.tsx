@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, Download, ExternalLink, ShieldCheck, X } from 'lucide-react';
+import { createPublicMessage } from '../lib/firestore-service.ts';
 import type { CardStyle } from '../shared/arabic.ts';
 import type { PublicMessage } from '../types.ts';
 import type { ThemeMode } from '../utils/localPrefs.ts';
@@ -98,36 +99,24 @@ export function ComposeModal({
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          recipientName: trimmedName,
-          body: trimmedBody,
-          cardStyle,
-          website,
-          startedAt,
-          turnstileToken,
-        }),
+      const result = await createPublicMessage({
+        recipientName: trimmedName,
+        body: trimmedBody,
+        cardStyle,
+        website,
+        startedAt,
+        turnstileToken,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json.error || 'تعذر نشر الرسالة');
-        return;
-      }
 
-      setCreatedResult({
-        message: json.message,
-        pendingReview: Boolean(json.pendingReview),
-      });
-      onCreated(json.message, Boolean(json.pendingReview));
+      setCreatedResult(result);
+      onCreated(result.message, result.pendingReview);
       showToast(
-        json.pendingReview
+        result.pendingReview
           ? 'تم استلام رسالتك وهي بانتظار المراجعة'
           : 'تم نشر رسالتك المجهولة بنجاح',
       );
-    } catch {
-      setError('حدث خطأ في الاتصال، يرجى المحاولة مجدداً');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر نشر الرسالة، يرجى المحاولة مجدداً');
     } finally {
       setSubmitting(false);
     }

@@ -1,0 +1,59 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'IBM Plex Sans Arabic', 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    --bg-canvas: #FFFFFF;
+    --bg-surface: #FAF9F6;
+    --bg-surface-warm: #F8F6EF;
+    --text-primary: #1A1416;
+    --text-secondary: #6B5E62;
+    --border-hairline: #EAE4E0;
+    --brand: #791C2E;
+    --brand-hover: #5E1523;
+    --brand-tint: #F5ECEE;
+  }
+
+  .dark {
+    --bg-canvas: #0E0A0B;
+    --bg-surface: #181214;
+    --bg-surface-warm: #1F1619;
+    --text-primary: #F5F1ED;
+    --text-secondary: #A9989E;
+    --border-hairline: #2D2125;
+    --brand: #B5334C;
+    --brand-hover: #9E2A40;
+    --brand-tint: #2C151B;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    line-height: 1.75;
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

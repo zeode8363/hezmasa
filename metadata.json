@@ -1,0 +1,6 @@
+{
+  "name": "حزمة | Hezma",
+  "description": "منصة عربية أنيقة للرسائل المجهولة الموجهة بالاسم — اكتب رسالتك بحرية واكتشف إن كانت لك رسالة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

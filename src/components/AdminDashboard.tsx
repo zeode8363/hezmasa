@@ -40,7 +40,14 @@ import {
   type AdminReportRow,
   type AdminSettingsData,
 } from '../lib/firestore-service.ts';
-import { adminFetch, auth, logOut, signInWithGoogle } from '../lib/firebase.ts';
+import {
+  adminFetch,
+  auth,
+  completeGoogleRedirect,
+  logOut,
+  signInWithGoogle,
+  signInWithGoogleRedirect,
+} from '../lib/firebase.ts';
 import { formatRelativeArabic } from '../shared/arabic.ts';
 import { LegalPages } from './LegalPages.tsx';
 import { useToast } from './Toast.tsx';
@@ -56,6 +63,8 @@ export function AdminDashboard({
   const [routeAllowed, setRouteAllowed] = useState<boolean | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   // Admin session & TOTP 2FA state (kept in JS memory only)
   const [adminSession, setAdminSession] = useState<{
@@ -142,18 +151,78 @@ export function AdminDashboard({
       .catch(() => setRouteAllowed(false));
   }, [slug]);
 
-  // 2. Listen to Firebase Auth state
+  const formatAuthErrorMessage = useCallback((err: unknown): string => {
+    const code = (err as { code?: string })?.code ?? '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    const isIframe = typeof window !== 'undefined' && window.self !== window.top;
+
+    if (code === 'auth/unauthorized-domain') {
+      return `النطاق الحالي (${host}) غير مضاف في النطاقات المصرح بها (Authorized domains) داخل إعدادات Authentication في Firebase.`;
+    }
+    if (code === 'auth/popup-blocked') {
+      return isIframe
+        ? 'تم حظر النافذة المنبثقة داخل إطار المعاينة. افتح صفحة الإدارة في نافذة جديدة أو اسمح بالنوافذ المنبثقة.'
+        : 'تم حظر النافذة المنبثقة من المتصفح. اسمح بالنوافذ المنبثقة أو استخدم خيار إعادة التوجيه أدناه.';
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية، يرجى المحاولة مجدداً.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return 'تسجيل الدخول بحساب Google غير مفعّل حالياً في Firebase Console.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'تعذر الاتصال بخوادم Google، يرجى التحقق من اتصال الإنترنت.';
+    }
+    const suffix = code ? ` (${code})` : '';
+    return isIframe
+      ? `تعذر تسجيل الدخول داخل إطار المعاينة${suffix}. جرّب فتح الصفحة في تبويب مستقل أو السماح بالنوافذ المنبثقة.`
+      : `تعذر تسجيل الدخول بحساب Google${suffix}.`;
+  }, []);
+
+  // 2. Listen to Firebase Auth state & resolve any redirect flow
   useEffect(() => {
+    completeGoogleRedirect().catch((err) => {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code && code !== 'auth/no-auth-event') {
+        setAuthError(formatAuthErrorMessage(err));
+      }
+    });
+
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
-      if (!user) {
+      if (user) {
+        setAuthError(null);
+      } else {
         setAdminSession(null);
         setTotpSessionToken(null);
       }
     });
     return () => unsub();
-  }, []);
+  }, [formatAuthErrorMessage]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setAuthError(formatAuthErrorMessage(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err) {
+      setAuthError(formatAuthErrorMessage(err));
+      setAuthLoading(false);
+    }
+  };
 
   // 3. Load admin session status & Firestore encrypted TOTP record
   const checkAdminSession = useCallback(async () => {
@@ -161,22 +230,41 @@ export function AdminDashboard({
     setSessionError(null);
     try {
       const res = await adminFetch('/api/admin/session', {}, totpSessionToken);
-      const json = await res.json();
-      if (!res.ok) {
-        setSessionError(json.error || 'غير مصرح لك بالوصول إلى لوحة الإدارة');
+      const isJson = res.headers.get('content-type')?.includes('application/json');
+      if (!isJson) {
+        setSessionError(
+          `خادم التحقق الإداري لم يُرجع استجابة صالحة (HTTP ${res.status}). تأكد من نشر مجلد api/ على Vercel وتفعيل Serverless Functions.`,
+        );
         setAdminSession(null);
         return;
       }
-      const totpDoc = await getAdminTotpDoc(firebaseUser.uid);
-      setAdminSession({
-        email: json.email,
-        role: json.role,
-        totpEnabled: totpDoc.totpEnabled,
-        totpVerified: Boolean(json.totpVerified) && totpDoc.totpEnabled,
-        totpSecretEncrypted: totpDoc.totpSecretEncrypted,
-      });
-    } catch {
-      setSessionError('تعذر التحقق من صلاحيات الإدارة');
+      const json = await res.json();
+      if (!res.ok) {
+        setSessionError(json.error || `غير مصرح لك بالوصول إلى لوحة الإدارة (HTTP ${res.status})`);
+        setAdminSession(null);
+        return;
+      }
+      try {
+        const totpDoc = await getAdminTotpDoc(firebaseUser.uid);
+        setAdminSession({
+          email: json.email,
+          role: json.role,
+          totpEnabled: totpDoc.totpEnabled,
+          totpVerified: Boolean(json.totpVerified) && totpDoc.totpEnabled,
+          totpSecretEncrypted: totpDoc.totpSecretEncrypted,
+        });
+      } catch (fsErr) {
+        const msg = fsErr instanceof Error ? fsErr.message : String(fsErr);
+        setSessionError(`تعذر قراءة بيانات التحقق الثنائي من Firestore: ${msg}`);
+        setAdminSession(null);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      setSessionError(
+        msg
+          ? `تعذر التحقق من صلاحيات الإدارة: ${msg}`
+          : 'تعذر التحقق من صلاحيات الإدارة',
+      );
     }
   }, [firebaseUser, totpSessionToken]);
 
@@ -294,6 +382,7 @@ export function AdminDashboard({
 
   // Gate 1: Google Sign-In
   if (!firebaseUser) {
+    const isIframe = typeof window !== 'undefined' && window.self !== window.top;
     return (
       <div className="max-w-md mx-auto px-4 py-20">
         <div className="rounded-2xl border border-[#EAE4E0] dark:border-[#2D2125] bg-white dark:bg-[#181214] p-7 text-center space-y-5 shadow-sm">
@@ -308,13 +397,34 @@ export function AdminDashboard({
               الوصول مقصور على مالك المنصة مع التحقق الثنائي الإلزامي (2FA).
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => signInWithGoogle()}
-            className="w-full min-h-[46px] rounded-xl bg-[#791C2E] hover:bg-[#5E1523] dark:bg-[#B5334C] text-white text-sm font-semibold cursor-pointer"
-          >
-            تسجيل الدخول بحساب Google
-          </button>
+          {authError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-[#2C151B] p-3.5 text-xs text-red-800 dark:text-red-200 text-start leading-relaxed"
+            >
+              {authError}
+            </div>
+          )}
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={handleGoogleSignIn}
+              className="w-full min-h-[46px] rounded-xl bg-[#791C2E] hover:bg-[#5E1523] dark:bg-[#B5334C] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+            >
+              {authLoading ? 'جارٍ فتح نافذة Google...' : 'تسجيل الدخول بحساب Google'}
+            </button>
+            {authError && !isIframe && (
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={handleGoogleRedirectSignIn}
+                className="w-full min-h-[40px] rounded-xl border border-[#EAE4E0] dark:border-[#2D2125] text-xs font-semibold text-[#1A1416] dark:text-[#F5F1ED] hover:bg-[#FAF9F6] dark:hover:bg-[#241A1D] cursor-pointer"
+              >
+                تسجيل الدخول عبر إعادة التوجيه (بديل)
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );

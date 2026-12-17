@@ -7,13 +7,13 @@ import {
   convertEasternDigits,
   normalizeForModeration,
   normalizeName,
-} from '../shared/arabic.ts';
+} from '../shared/arabic';
 import {
   sanitizeTextInput,
   detectPiiDoxxing,
   checkBlockedWords,
   type BlockedWordRule,
-} from '../shared/safety.ts';
+} from '../shared/safety';
 
 export { sanitizeTextInput, detectPiiDoxxing, checkBlockedWords, type BlockedWordRule };
 

@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { adminAuth } from '../lib/firebase-admin.ts';
-import { getHashSecret } from '../server/security.ts';
+import { adminAuth } from '../lib/firebase-admin';
+import { getHashSecret } from '../server/security';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
@@ -14,7 +14,7 @@ function getAllowlistedEmails(): Set<string> {
   return new Set(
     raw
       .split(',')
-      .map((s) => s.trim().toLowerCase())
+      .map((s) => s.trim().replace(/^["']|["']$/g, '').toLowerCase())
       .filter(Boolean),
   );
 }

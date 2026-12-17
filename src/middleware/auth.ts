@@ -1,12 +1,19 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
-import type { DecodedIdToken } from 'firebase-admin/auth';
-import { adminAuth } from '../lib/firebase-admin';
+import { verifyFirebaseIdToken, type VerifiedFirebaseToken } from '../server/firebase-jwt';
 import { getHashSecret } from '../server/security';
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: VerifiedFirebaseToken;
   adminEmail?: string;
+}
+
+function getFirebaseProjectId(): string {
+  return (
+    process.env['FIREBASE_PROJECT_ID']?.trim() ||
+    process.env['VITE_FIREBASE_PROJECT_ID']?.trim() ||
+    'gen-lang-client-0077585102'
+  );
 }
 
 function getAllowlistedEmails(): Set<string> {
@@ -60,8 +67,7 @@ export const requireAdminAuth = async (
   }
 
   try {
-    // adminAuth.verifyIdToken works without IAM permissions on Google-hosted projects
-    const decoded = await adminAuth.verifyIdToken(token);
+    const decoded = await verifyFirebaseIdToken(token, getFirebaseProjectId());
     const email = (decoded.email ?? '').toLowerCase();
     const allowlist = getAllowlistedEmails();
 

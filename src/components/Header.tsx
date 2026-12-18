@@ -1,6 +1,6 @@
-import { Moon, PenLine, Search, Sun } from 'lucide-react';
+import { Bookmark, Moon, PenLine, Search, Sun } from 'lucide-react';
 import { HezmaLogo } from './HezmaLogo.tsx';
-import type { ThemeMode } from '../utils/localPrefs.ts';
+import { triggerHaptic, type ThemeMode } from '../utils/localPrefs.ts';
 
 interface HeaderProps {
   theme: ThemeMode;
@@ -9,6 +9,7 @@ interface HeaderProps {
   onFocusSearch: () => void;
   onNavigate: (path: string) => void;
   currentPath: string;
+  savedCount?: number;
 }
 
 export function Header({
@@ -18,30 +19,28 @@ export function Header({
   onFocusSearch,
   onNavigate,
   currentPath,
+  savedCount = 0,
 }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-[#EAE4E0] dark:border-[#2D2125] bg-white/88 dark:bg-[#0E0A0B]/88 backdrop-blur-md">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
-        {/* Zone 1: Brand Wordmark */}
+    <header className="sticky top-0 z-30 border-b border-[#E4DBC3] dark:border-[#3A262B] bg-[#F8F6EF]/92 dark:bg-[#181213]/92 backdrop-blur-safari">
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
+        {/* Brand Logo */}
         <a
           href="/"
           onClick={(e) => {
             e.preventDefault();
             onNavigate('/');
           }}
-          className="flex items-center gap-2.5 whitespace-nowrap shrink-0 group"
-          aria-label="حزمة — الصفحة الرئيسية"
+          className="flex items-center gap-2 whitespace-nowrap shrink-0 group min-h-[44px]"
+          aria-label="حِزْمَة — الصفحة الرئيسية"
         >
-          <HezmaLogo className="w-8 h-8 transition-transform duration-150 group-hover:scale-105" />
-          <span className="text-xl font-bold tracking-tight text-[#1A1416] dark:text-[#F5F1ED]">
-            حزمة
-          </span>
+          <HezmaLogo size="sm" />
         </a>
 
-        {/* Zone 2: Concise Navigation Links */}
+        {/* Navigation Links (Desktop) */}
         <nav
           aria-label="التنقل الرئيسي"
-          className="hidden md:flex items-center gap-6 text-sm font-medium text-[#6B5E62] dark:text-[#A9989E]"
+          className="hidden md:flex items-center gap-6 text-sm font-medium text-[#6E4F55] dark:text-[#D6C9C4]"
         >
           <a
             href="/"
@@ -49,11 +48,43 @@ export function Header({
               e.preventDefault();
               onNavigate('/');
             }}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#791C2E] dark:hover:text-[#F5F1ED] ${
-              currentPath === '/' ? 'text-[#791C2E] dark:text-[#F5F1ED] font-semibold' : ''
+            className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#C42348] ${
+              currentPath === '/' ? 'text-[#791C2E] dark:text-[#F8F6EF] font-bold' : ''
             }`}
           >
-            الرسائل
+            الرسايل
+          </a>
+          <a
+            href="/saved"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('/saved');
+            }}
+            className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors hover:text-[#C42348] ${
+              currentPath === '/saved' ? 'text-[#791C2E] dark:text-[#F8F6EF] font-bold' : ''
+            }`}
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+            <span>الرسايل المحفوظة</span>
+            {savedCount > 0 && (
+              <span className="text-[11px] tabular-nums text-[#C42348] font-bold">
+                ({savedCount})
+              </span>
+            )}
+          </a>
+          <a
+            href="/features"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('/features');
+            }}
+            className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#C42348] ${
+              currentPath === '/features' || currentPath === '/updates' || currentPath === '/changelog'
+                ? 'text-[#791C2E] dark:text-[#F8F6EF] font-bold'
+                : ''
+            }`}
+          >
+            مميزات حِزْمَة
           </a>
           <a
             href="/about"
@@ -61,11 +92,11 @@ export function Header({
               e.preventDefault();
               onNavigate('/about');
             }}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#791C2E] dark:hover:text-[#F5F1ED] ${
-              currentPath === '/about' ? 'text-[#791C2E] dark:text-[#F5F1ED] font-semibold' : ''
+            className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#C42348] ${
+              currentPath === '/about' ? 'text-[#791C2E] dark:text-[#F8F6EF] font-bold' : ''
             }`}
           >
-            عن حزمة
+            عن حِزْمَة
           </a>
           <a
             href="/guidelines"
@@ -73,55 +104,57 @@ export function Header({
               e.preventDefault();
               onNavigate('/guidelines');
             }}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#791C2E] dark:hover:text-[#F5F1ED] ${
-              currentPath === '/guidelines'
-                ? 'text-[#791C2E] dark:text-[#F5F1ED] font-semibold'
-                : ''
+            className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#C42348] ${
+              currentPath === '/guidelines' ? 'text-[#791C2E] dark:text-[#F8F6EF] font-bold' : ''
             }`}
           >
             الإرشادات
           </a>
-          <a
-            href="/privacy"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('/privacy');
-            }}
-            className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#791C2E] dark:hover:text-[#F5F1ED] ${
-              currentPath === '/privacy' ? 'text-[#791C2E] dark:text-[#F5F1ED] font-semibold' : ''
-            }`}
-          >
-            الخصوصية
-          </a>
         </nav>
 
-        {/* Zone 3: Actions (Compact Search + Theme + Primary CTA) */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Actions */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onFocusSearch}
-            aria-label="البحث بالاسم"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-[#EAE4E0] dark:border-[#2D2125] text-[#6B5E62] dark:text-[#A9989E] hover:text-[#1A1416] dark:hover:text-[#F5F1ED] hover:bg-[#FAF9F6] dark:hover:bg-[#181214] transition-colors"
+            aria-label="دوّر اسمك"
+            title="دوّر اسمك"
+            className="hidden sm:flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[#E4DBC3] dark:border-[#3A262B] bg-white dark:bg-[#22191B] text-[#6E4F55] dark:text-[#D6C9C4] hover:text-[#C42348] hover:border-[#C42348]/40 transition-colors cursor-pointer"
           >
             <Search className="w-4 h-4" />
           </button>
 
           <button
             type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن'}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-[#EAE4E0] dark:border-[#2D2125] text-[#6B5E62] dark:text-[#A9989E] hover:text-[#1A1416] dark:hover:text-[#F5F1ED] hover:bg-[#FAF9F6] dark:hover:bg-[#181214] transition-colors"
+            onClick={() => onNavigate('/saved')}
+            aria-label="الرسايل المحفوظة"
+            className="sm:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-[#E4DBC3] dark:border-[#3A262B] bg-white dark:bg-[#22191B] text-[#6E4F55] dark:text-[#D6C9C4] cursor-pointer"
+          >
+            <Bookmark className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(8);
+              onToggleTheme();
+            }}
+            aria-label={theme === 'dark' ? 'الوضع الفاتح' : 'الوضع الليلي'}
+            className="hidden sm:flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[#E4DBC3] dark:border-[#3A262B] bg-white dark:bg-[#22191B] text-[#6E4F55] dark:text-[#EDE8D0] hover:text-[#C42348] dark:hover:text-[#F8F6EF] hover:border-[#C42348]/40 transition-colors cursor-pointer"
           >
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
           <button
             type="button"
-            onClick={onOpenCompose}
-            className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-[#791C2E] hover:bg-[#5E1523] dark:bg-[#B5334C] dark:hover:bg-[#9E2A40] text-white text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            onClick={() => {
+              triggerHaptic(10);
+              onOpenCompose();
+            }}
+            className="min-h-[40px] px-3 sm:px-4 rounded-xl bg-[#C42348] hover:bg-[#A61C3B] text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-sm"
           >
             <PenLine className="w-4 h-4 shrink-0" />
-            <span>أرسل رسالة مجهولة</span>
+            <span>أرسل رسالة</span>
           </button>
         </div>
       </div>

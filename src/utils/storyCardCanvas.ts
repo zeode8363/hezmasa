@@ -1,9 +1,16 @@
+import QRCode from 'qrcode';
+import { getMoodLabel } from '../shared/arabic.ts';
+
+export type StoryCardTemplate = 'garnet' | 'bone' | 'sand' | 'espresso';
+
 export interface StoryCardOptions {
   recipientName: string;
   body: string;
   shortCode: string;
+  moodTag?: string;
   aspect: '9:16' | '4:5';
-  theme: 'light' | 'dark';
+  template: StoryCardTemplate;
+  originUrl?: string;
 }
 
 function wrapTextLines(
@@ -38,11 +45,69 @@ function wrapTextLines(
     if (lines.length >= maxLines) break;
   }
 
-  if (lines.length > maxLines) {
-    return lines.slice(0, maxLines);
-  }
+  if (lines.length > maxLines) return lines.slice(0, maxLines);
   return lines;
 }
+
+const PALETTES: Record<
+  StoryCardTemplate,
+  {
+    outer: string;
+    card: string;
+    border: string;
+    accent: string;
+    accentText: string;
+    textPrimary: string;
+    textSecondary: string;
+    recipientBg: string;
+    recipientText: string;
+  }
+> = {
+  bone: {
+    outer: '#F8F6EF',
+    card: '#FFFFFF',
+    border: '#EDE8D0',
+    accent: '#791C2E',
+    accentText: '#FFFFFF',
+    textPrimary: '#36171D',
+    textSecondary: '#6E4F55',
+    recipientBg: '#EDE8D0',
+    recipientText: '#791C2E',
+  },
+  garnet: {
+    outer: '#5E1523',
+    card: '#791C2E',
+    border: '#C42348',
+    accent: '#EDE8D0',
+    accentText: '#36171D',
+    textPrimary: '#F8F6EF',
+    textSecondary: '#EDE8D0',
+    recipientBg: '#5E1523',
+    recipientText: '#EDE8D0',
+  },
+  sand: {
+    outer: '#E4DBC3',
+    card: '#EDE8D0',
+    border: '#C9BC96',
+    accent: '#791C2E',
+    accentText: '#FFFFFF',
+    textPrimary: '#36171D',
+    textSecondary: '#5F4349',
+    recipientBg: '#FFFFFF',
+    recipientText: '#791C2E',
+  },
+  espresso: {
+    outer: '#120D0E',
+    card: '#181213',
+    border: '#3A262B',
+    accent: '#C42348',
+    accentText: '#FFFFFF',
+    textPrimary: '#F8F6EF',
+    textSecondary: '#D6C9C4',
+    recipientBg: '#2A151A',
+    recipientText: '#EDE8D0',
+  },
+};
 
 export async function renderStoryCardDataUrl(opts: StoryCardOptions): Promise<string> {
   if (typeof document !== 'undefined' && 'fonts' in document) {
@@ -58,77 +123,106 @@ export async function renderStoryCardDataUrl(opts: StoryCardOptions): Promise<st
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas unavailable');
 
-  const isDark = opts.theme === 'dark';
-  const bgOuter = isDark ? '#0E0A0B' : '#FAF9F6';
-  const bgCard = isDark ? '#181214' : '#FFFFFF';
-  const borderCol = isDark ? '#2D2125' : '#EAE4E0';
-  const brandCol = isDark ? '#B5334C' : '#791C2E';
-  const textPrimary = isDark ? '#F5F1ED' : '#1A1416';
-  const textSecondary = isDark ? '#A9989E' : '#6B5E62';
-  const tintBg = isDark ? '#2C151B' : '#F5ECEE';
+  const p = PALETTES[opts.template] ?? PALETTES.bone;
 
-  // Background
-  ctx.fillStyle = bgOuter;
+  // Outer canvas background
+  ctx.fillStyle = p.outer;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle decorative border frame
-  const padX = 72;
-  const cardTop = opts.aspect === '9:16' ? 220 : 110;
-  const cardHeight = opts.aspect === '9:16' ? 1420 : 1100;
+  // Inner card container
+  const padX = 68;
+  const cardTop = opts.aspect === '9:16' ? 170 : 96;
+  const cardHeight = opts.aspect === '9:16' ? 1560 : 1158;
   const cardWidth = width - padX * 2;
-  const radius = 36;
+  const radius = 38;
 
-  ctx.fillStyle = bgCard;
-  ctx.strokeStyle = borderCol;
-  ctx.lineWidth = 3;
+  ctx.fillStyle = p.card;
+  ctx.strokeStyle = p.border;
+  ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.roundRect(padX, cardTop, cardWidth, cardHeight, radius);
   ctx.fill();
   ctx.stroke();
 
-  // Top brand badge inside card
-  const badgeW = 160;
-  const badgeH = 56;
-  const badgeX = width - padX - 64 - badgeW;
-  const badgeY = cardTop + 64;
-  ctx.fillStyle = brandCol;
+  // Top accent strip inside card
+  ctx.fillStyle = p.accent;
   ctx.beginPath();
-  ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 14);
+  ctx.roundRect(padX + 64, cardTop + 46, cardWidth - 128, 10, 5);
   ctx.fill();
 
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 30px "IBM Plex Sans Arabic", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('حزمة', badgeX + badgeW / 2, badgeY + badgeH / 2 + 2);
+  // Official transparent Hezma logo (right side for RTL)
+  const isLightCard = opts.template === 'bone' || opts.template === 'sand';
+  const logoSrc = isLightCard ? '/brand/logo-garnet.svg' : '/brand/logo-bone.svg';
+  const badgeW = 190;
+  const badgeH = 72;
+  const badgeX = width - padX - 64 - badgeW;
+  const badgeY = cardTop + 86;
 
-  // Short URL on top-left of card
+  let logoDrawn = false;
+  try {
+    const logoImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = logoSrc;
+    });
+    const ratio = logoImg.naturalWidth > 0 ? logoImg.naturalWidth / logoImg.naturalHeight : 1024 / 386;
+    const drawH = badgeH;
+    const drawW = Math.min(230, drawH * ratio);
+    ctx.drawImage(logoImg, width - padX - 64 - drawW, badgeY, drawW, drawH);
+    logoDrawn = true;
+  } catch {
+    logoDrawn = false;
+  }
+
+  if (!logoDrawn) {
+    ctx.fillStyle = p.accent;
+    ctx.beginPath();
+    ctx.roundRect(badgeX, badgeY + 7, 166, 58, 14);
+    ctx.fill();
+    ctx.fillStyle = p.accentText;
+    ctx.font = '700 30px "IBM Plex Sans Arabic", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('حزمة', badgeX + 83, badgeY + 38);
+  }
+
+  // Short code / URL on top-left
   ctx.direction = 'ltr';
-  ctx.fillStyle = textSecondary;
-  ctx.font = '500 28px "IBM Plex Sans", monospace';
+  ctx.fillStyle = p.textSecondary;
+  ctx.font = '600 28px "IBM Plex Sans", monospace';
   ctx.textAlign = 'left';
   ctx.fillText(`hezma.sa/${opts.shortCode}`, padX + 64, badgeY + badgeH / 2);
 
-  // Recipient block
-  const recipientY = badgeY + 135;
-  ctx.fillStyle = tintBg;
+  // Recipient band
+  const recipientY = badgeY + 110;
+  ctx.fillStyle = p.recipientBg;
   ctx.beginPath();
-  ctx.roundRect(padX + 64, recipientY, cardWidth - 128, 92, 18);
+  ctx.roundRect(padX + 64, recipientY, cardWidth - 128, 96, 20);
   ctx.fill();
 
-  ctx.fillStyle = brandCol;
-  ctx.font = '600 36px "IBM Plex Sans Arabic", sans-serif';
-  ctx.textAlign = 'right';
+  const moodLabel = getMoodLabel(opts.moodTag);
   ctx.direction = 'rtl';
-  ctx.fillText(`إلى: ${opts.recipientName}`, width - padX - 96, recipientY + 48);
+  ctx.fillStyle = p.recipientText;
+  ctx.font = '700 36px "IBM Plex Sans Arabic", sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(`إلى: ${opts.recipientName}`, width - padX - 96, recipientY + 50);
 
-  // Message body lines
-  ctx.fillStyle = textPrimary;
+  if (moodLabel) {
+    ctx.direction = 'rtl';
+    ctx.fillStyle = p.textSecondary;
+    ctx.font = '500 24px "IBM Plex Sans Arabic", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(moodLabel, padX + 96, recipientY + 50);
+  }
+
+  // Body text
+  ctx.fillStyle = p.textPrimary;
   ctx.font = '500 42px "IBM Plex Sans Arabic", sans-serif';
   ctx.textAlign = 'right';
   ctx.direction = 'rtl';
-  const maxBodyWidth = cardWidth - 140;
-  const maxLines = opts.aspect === '9:16' ? 12 : 9;
+  const maxBodyWidth = cardWidth - 136;
+  const maxLines = opts.aspect === '9:16' ? 11 : 7;
   const lines = wrapTextLines(ctx, opts.body, maxBodyWidth, maxLines);
 
   const lineHeight = 76;
@@ -137,26 +231,52 @@ export async function renderStoryCardDataUrl(opts: StoryCardOptions): Promise<st
     ctx.fillText(line, width - padX - 68, bodyStartY + idx * lineHeight);
   });
 
-  // Footer hairline & callout
-  const footerLineY = cardTop + cardHeight - 130;
-  ctx.strokeStyle = borderCol;
+  // Footer with REAL SCANNABLE QR CODE
+  const footerLineY = cardTop + cardHeight - 210;
+  ctx.strokeStyle = p.border;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(padX + 64, footerLineY);
   ctx.lineTo(width - padX - 64, footerLineY);
   ctx.stroke();
 
-  ctx.fillStyle = textSecondary;
-  ctx.font = '500 28px "IBM Plex Sans Arabic", sans-serif';
-  ctx.textAlign = 'right';
-  ctx.direction = 'rtl';
-  ctx.fillText('رسالة مجهولة عبر منصة حزمة', width - padX - 64, footerLineY + 62);
+  const targetUrl = `${(opts.originUrl || 'https://hezma.sa').replace(/\/$/, '')}/${opts.shortCode}`;
+  const qrSize = 148;
+  try {
+    const qrDataUrl = await QRCode.toDataURL(targetUrl, {
+      margin: 1,
+      width: qrSize,
+      color: {
+        dark: '#36171D',
+        light: '#FFFFFF',
+      },
+    });
+    const qrImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = qrDataUrl;
+    });
+    const qrX = padX + 64;
+    const qrY = footerLineY + 32;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.roundRect(qrX - 6, qrY - 6, qrSize + 12, qrSize + 12, 14);
+    ctx.fill();
+    ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
+  } catch {
+    // Skip QR cleanly if encoding fails
+  }
 
-  ctx.direction = 'ltr';
-  ctx.fillStyle = brandCol;
-  ctx.font = '600 28px "IBM Plex Sans", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(`#${opts.shortCode}`, padX + 64, footerLineY + 62);
+  ctx.direction = 'rtl';
+  ctx.fillStyle = p.textPrimary;
+  ctx.font = '700 28px "IBM Plex Sans Arabic", sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('امسح الكود واقرأ الرسالة كاملة أو ردّ عليها', width - padX - 64, footerLineY + 78);
+
+  ctx.fillStyle = p.textSecondary;
+  ctx.font = '500 24px "IBM Plex Sans Arabic", sans-serif';
+  ctx.fillText('دوّر اسمك في hezma.sa', width - padX - 64, footerLineY + 128);
 
   return canvas.toDataURL('image/png');
 }

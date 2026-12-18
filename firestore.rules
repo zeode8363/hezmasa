@@ -40,6 +40,15 @@ service cloud.firestore {
         code.matches('^[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz]{6,10}$');
     }
 
+    function isValidReactionsMap(mapData) {
+      return mapData is map &&
+        mapData.keys().hasOnly(['love', 'rose', 'sparkle', 'dua']) &&
+        (!('love' in mapData) || (mapData.love is int && mapData.love >= 0)) &&
+        (!('rose' in mapData) || (mapData.rose is int && mapData.rose >= 0)) &&
+        (!('sparkle' in mapData) || (mapData.sparkle is int && mapData.sparkle >= 0)) &&
+        (!('dua' in mapData) || (mapData.dua is int && mapData.dua >= 0));
+    }
+
     function isValidMessage(data) {
       return data.keys().hasAll([
           'shortCode', 'recipientName', 'recipientNameNormalized', 'searchPrefixes',
@@ -48,8 +57,11 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'shortCode', 'recipientName', 'recipientNameNormalized', 'searchPrefixes',
-          'body', 'cardStyle', 'status', 'isPinned',
-          'likesCount', 'repliesCount', 'reportsCount', 'senderToken', 'editedByAdminAt', 'createdAt', 'updatedAt'
+          'body', 'cardStyle', 'moodTag', 'status', 'isPinned',
+          'pinnedAt', 'pinnedBy', 'pinLabel', 'pinOrder',
+          'likesCount', 'repliesCount', 'reportsCount', 'reactions',
+          'unlockAt', 'editedAt', 'editCount', 'deletedAt',
+          'manageCodeRef', 'senderToken', 'editedByAdminAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidShortCodePattern(data.shortCode) &&
         data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 50 &&
@@ -58,15 +70,34 @@ service cloud.firestore {
         data.searchPrefixes[0] is string && data.searchPrefixes[0].size() <= 60 &&
         data.body is string && data.body.size() >= 5 && data.body.size() <= 1200 &&
         data.cardStyle in ['default', 'classic', 'dark'] &&
+        (!('moodTag' in data) || data.moodTag in ['', 'gratitude', 'apology', 'congrats', 'confession', 'memory', 'vent', 'advice']) &&
         data.status in ['published', 'pending', 'under_review', 'hidden', 'deleted'] &&
         data.isPinned is bool &&
+        (!('pinnedAt' in data) || data.pinnedAt == null || data.pinnedAt is timestamp) &&
+        (!('pinnedBy' in data) || data.pinnedBy == null || (data.pinnedBy is string && data.pinnedBy.size() <= 128)) &&
+        (!('pinLabel' in data) || data.pinLabel == null || (data.pinLabel is string && data.pinLabel.size() <= 40)) &&
+        (!('pinOrder' in data) || (data.pinOrder is int && data.pinOrder >= 0 && data.pinOrder <= 1000)) &&
         data.likesCount is int && data.likesCount >= 0 &&
         data.repliesCount is int && data.repliesCount >= 0 &&
         data.reportsCount is int && data.reportsCount >= 0 &&
+        (!('reactions' in data) || isValidReactionsMap(data.reactions)) &&
+        (!('unlockAt' in data) || data.unlockAt == null || data.unlockAt is timestamp) &&
+        (!('editedAt' in data) || data.editedAt == null || data.editedAt is timestamp) &&
+        (!('editCount' in data) || (data.editCount is int && data.editCount >= 0 && data.editCount <= 100)) &&
+        (!('deletedAt' in data) || data.deletedAt == null || data.deletedAt is timestamp) &&
+        (!('manageCodeRef' in data) || (data.manageCodeRef is string && data.manageCodeRef.size() >= 16 && data.manageCodeRef.size() <= 64)) &&
         (!('senderToken' in data) || (data.senderToken is string && data.senderToken.size() <= 64)) &&
         (!('editedByAdminAt' in data) || data.editedByAdminAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidManageCodeLookup(data) {
+      return data.keys().hasAll(['shortCode', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['shortCode', 'active', 'createdAt']) &&
+        isValidShortCodePattern(data.shortCode) &&
+        data.active is bool &&
+        data.createdAt is timestamp;
     }
 
     function isValidReply(data) {
@@ -97,13 +128,24 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidReaction(data) {
+      return data.keys().hasAll(['targetId', 'actorId', 'reaction', 'createdAt']) &&
+        data.keys().hasOnly(['targetId', 'actorId', 'reaction', 'createdAt']) &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.targetId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.actorId is string && data.actorId.size() >= 8 && data.actorId.size() <= 64 &&
+        data.actorId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.reaction in ['love', 'rose', 'sparkle', 'dua'] &&
+        data.createdAt is timestamp;
+    }
+
     function isValidReport(data) {
       return data.keys().hasAll(['targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
         data.keys().hasOnly(['targetType', 'targetId', 'reason', 'note', 'status', 'createdAt']) &&
         data.targetType in ['message', 'reply'] &&
         data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
         data.targetId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.reason in ['abuse', 'inappropriate', 'pii', 'spam', 'other'] &&
+        data.reason in ['about_me', 'abuse', 'inappropriate', 'pii', 'spam', 'other'] &&
         (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
         data.status in ['open', 'resolved', 'dismissed'] &&
         data.createdAt is timestamp;
@@ -111,10 +153,22 @@ service cloud.firestore {
 
     function isValidBlockedWord(data) {
       return data.keys().hasAll(['term', 'normalizedTerm', 'matchType', 'active', 'createdAt']) &&
-        data.keys().hasOnly(['term', 'normalizedTerm', 'matchType', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['term', 'normalizedTerm', 'matchType', 'category', 'severity', 'active', 'createdAt']) &&
         data.term is string && data.term.size() >= 1 && data.term.size() <= 80 &&
         data.normalizedTerm is string && data.normalizedTerm.size() >= 1 && data.normalizedTerm.size() <= 80 &&
         data.matchType in ['contains', 'exact', 'regex'] &&
+        (!('category' in data) || data.category in ['defamation', 'profanity_severe', 'sexual_explicit', 'threats_blackmail', 'pii_doxxing', 'borderline_review']) &&
+        (!('severity' in data) || data.severity in ['block', 'review', 'warn']) &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProtectedName(data) {
+      return data.keys().hasAll(['name', 'normalizedName', 'mode', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'normalizedName', 'mode', 'active', 'createdAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 50 &&
+        data.normalizedName is string && data.normalizedName.size() >= 2 && data.normalizedName.size() <= 60 &&
+        data.mode in ['block', 'review'] &&
         data.active is bool &&
         data.createdAt is timestamp;
     }
@@ -135,7 +189,14 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'preModerationEnabled', 'autoHideReportThreshold', 'showTrendingNames',
-          'submissionsEnabled', 'maxMessageLength', 'maxReplyLength', 'updatedAt'
+          'submissionsEnabled', 'maxMessageLength', 'maxReplyLength',
+          'bannerEnabled', 'bannerText', 'termsVersion',
+          'announcementEnabled', 'announcementText',
+          'repliesEnabled', 'reactionsEnabled', 'scheduledMessagesEnabled',
+          'maintenanceMode', 'allowEditRecipientName', 'severeStrikeThreshold',
+          'blockSocialHandles', 'showLiveStats', 'showQuranCard',
+          'socialX', 'socialInstagram', 'socialTiktok', 'socialYoutube', 'socialSnapchat',
+          'contactEmail', 'supportEmail', 'supportAccounts', 'updatedAt'
         ]) &&
         data.preModerationEnabled is bool &&
         data.autoHideReportThreshold is int && data.autoHideReportThreshold >= 1 && data.autoHideReportThreshold <= 50 &&
@@ -143,6 +204,55 @@ service cloud.firestore {
         data.submissionsEnabled is bool &&
         data.maxMessageLength is int && data.maxMessageLength >= 100 && data.maxMessageLength <= 1200 &&
         data.maxReplyLength is int && data.maxReplyLength >= 50 && data.maxReplyLength <= 600 &&
+        (!('bannerEnabled' in data) || data.bannerEnabled is bool) &&
+        (!('bannerText' in data) || (data.bannerText is string && data.bannerText.size() <= 200)) &&
+        (!('termsVersion' in data) || (data.termsVersion is int && data.termsVersion >= 1 && data.termsVersion <= 1000)) &&
+        (!('announcementEnabled' in data) || data.announcementEnabled is bool) &&
+        (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 240)) &&
+        (!('repliesEnabled' in data) || data.repliesEnabled is bool) &&
+        (!('reactionsEnabled' in data) || data.reactionsEnabled is bool) &&
+        (!('scheduledMessagesEnabled' in data) || data.scheduledMessagesEnabled is bool) &&
+        (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
+        (!('allowEditRecipientName' in data) || data.allowEditRecipientName is bool) &&
+        (!('severeStrikeThreshold' in data) || (data.severeStrikeThreshold is int && data.severeStrikeThreshold >= 1 && data.severeStrikeThreshold <= 20)) &&
+        (!('blockSocialHandles' in data) || data.blockSocialHandles is bool) &&
+        (!('showLiveStats' in data) || data.showLiveStats is bool) &&
+        (!('showQuranCard' in data) || data.showQuranCard is bool) &&
+        (!('socialX' in data) || (data.socialX is string && data.socialX.size() <= 200)) &&
+        (!('socialInstagram' in data) || (data.socialInstagram is string && data.socialInstagram.size() <= 200)) &&
+        (!('socialTiktok' in data) || (data.socialTiktok is string && data.socialTiktok.size() <= 200)) &&
+        (!('socialYoutube' in data) || (data.socialYoutube is string && data.socialYoutube.size() <= 200)) &&
+        (!('socialSnapchat' in data) || (data.socialSnapchat is string && data.socialSnapchat.size() <= 200)) &&
+        (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 160)) &&
+        (!('supportEmail' in data) || (data.supportEmail is string && data.supportEmail.size() <= 160)) &&
+        (!('supportAccounts' in data) || (data.supportAccounts is list && data.supportAccounts.size() <= 10)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll([
+          'title', 'body', 'type', 'displayMode', 'isActive',
+          'isDismissible', 'startsAt', 'endsAt', 'priority', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'body', 'type', 'displayMode', 'ctaLabel', 'ctaUrl',
+          'isActive', 'isDismissible', 'startsAt', 'endsAt', 'priority',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 600 &&
+        data.type in ['info', 'celebration', 'warning', 'urgent'] &&
+        data.displayMode in ['banner', 'floating_card', 'modal'] &&
+        (!('ctaLabel' in data) || data.ctaLabel == null || (data.ctaLabel is string && data.ctaLabel.size() <= 60)) &&
+        (!('ctaUrl' in data) || data.ctaUrl == null || (data.ctaUrl is string && data.ctaUrl.size() <= 300)) &&
+        data.isActive is bool &&
+        data.isDismissible is bool &&
+        data.startsAt is timestamp &&
+        data.endsAt is timestamp &&
+        data.endsAt > data.startsAt &&
+        data.priority is int && data.priority >= 0 && data.priority <= 100 &&
+        (!('createdBy' in data) || data.createdBy == null || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
@@ -173,6 +283,39 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidSiteFeature(data) {
+      return data.keys().hasAll([
+          'slug', 'titleAr', 'descriptionAr', 'category', 'iconName',
+          'addedAt', 'status', 'isFeatured', 'sortOrder',
+          'source', 'isCustomized', 'isVisible', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'slug', 'titleAr', 'descriptionAr', 'category', 'iconName',
+          'addedAt', 'version', 'status', 'isFeatured', 'settingKey',
+          'ctaLabelAr', 'ctaHref', 'sortOrder', 'source',
+          'isCustomized', 'isVisible', 'createdAt', 'updatedAt'
+        ]) &&
+        data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 &&
+        data.slug.matches('^[a-z0-9\\-]+$') &&
+        data.titleAr is string && data.titleAr.size() >= 2 && data.titleAr.size() <= 100 &&
+        data.descriptionAr is string && data.descriptionAr.size() >= 5 && data.descriptionAr.size() <= 360 &&
+        data.category in ['messaging', 'discovery', 'privacy', 'sharing', 'experience'] &&
+        data.iconName is string && data.iconName.size() >= 1 && data.iconName.size() <= 40 &&
+        data.addedAt is string && data.addedAt.size() >= 10 && data.addedAt.size() <= 32 &&
+        (!('version' in data) || data.version == null || (data.version is string && data.version.size() <= 24)) &&
+        data.status in ['live', 'beta', 'coming_soon', 'hidden'] &&
+        data.isFeatured is bool &&
+        (!('settingKey' in data) || data.settingKey == null || (data.settingKey is string && data.settingKey.size() <= 64)) &&
+        (!('ctaLabelAr' in data) || data.ctaLabelAr == null || (data.ctaLabelAr is string && data.ctaLabelAr.size() <= 48)) &&
+        (!('ctaHref' in data) || data.ctaHref == null || (data.ctaHref is string && data.ctaHref.size() <= 200 && data.ctaHref.matches('^/$|^/[^/\\\\\\s][^\\\\\\s]*$'))) &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        data.source in ['system', 'custom'] &&
+        data.isCustomized is bool &&
+        data.isVisible is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // Startup connection check document
@@ -195,9 +338,34 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Non-listable hash-keyed author manage-code lookup table.
+    // Anyone who possesses the exact cryptographic hash can look up their own shortCode.
+    match /manage_codes/{codeHash} {
+      allow get: if isValidId(codeHash) && codeHash.size() == 64;
+      allow list: if isAdmin();
+      allow create: if isValidId(codeHash) &&
+        codeHash.size() == 64 &&
+        codeHash.matches('^[a-f0-9]{64}$') &&
+        isValidManageCodeLookup(incoming()) &&
+        incoming().active == true &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/messages/$(incoming().shortCode));
+      allow update: if isValidId(codeHash) && isAdmin() && isValidManageCodeLookup(incoming());
+      allow delete: if isValidId(codeHash) &&
+        (isAdmin() || (codeHash.size() == 64 && codeHash.matches('^[a-f0-9]{64}$')));
+    }
+
     // Public anonymous messages (keyed by unambiguous shortCode)
+    // Note: Author edit/delete is authorized strictly via matching manageCodeRef pointing to /manage_codes/{hash}.
     match /messages/{messageId} {
-      allow get: if isValidId(messageId) && (resource == null || existing().status == 'published' || isAdmin());
+      allow get: if isValidId(messageId) &&
+        (
+          resource == null ||
+          existing().status == 'published' ||
+          existing().status == 'pending' ||
+          existing().status == 'under_review' ||
+          isAdmin()
+        );
       allow list: if existing().status == 'published' || isAdmin();
 
       allow create: if isValidId(messageId) &&
@@ -224,6 +392,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
+          // Public counters on published messages
           (
             existing().status == 'published' &&
             (
@@ -235,6 +404,10 @@ service cloud.firestore {
                 )
               ) ||
               (
+                incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
+                isValidReactionsMap(incoming().reactions)
+              ) ||
+              (
                 incoming().diff(existing()).affectedKeys().hasOnly(['repliesCount', 'updatedAt']) &&
                 incoming().repliesCount == existing().repliesCount + 1
               ) ||
@@ -244,6 +417,31 @@ service cloud.firestore {
                 incoming().status in ['published', 'under_review']
               )
             )
+          ) ||
+          // Author self-edit via matching manageCodeRef
+          (
+            'manageCodeRef' in existing() &&
+            incoming().manageCodeRef == existing().manageCodeRef &&
+            existing().status in ['published', 'pending', 'under_review'] &&
+            incoming().status in ['published', 'pending'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'body', 'recipientName', 'recipientNameNormalized', 'searchPrefixes',
+              'moodTag', 'status', 'editedAt', 'editCount', 'updatedAt'
+            ]) &&
+            incoming().editedAt == request.time &&
+            (
+              (!('editCount' in existing()) && incoming().editCount == 1) ||
+              ('editCount' in existing() && incoming().editCount == existing().editCount + 1)
+            )
+          ) ||
+          // Author self-soft-delete via matching manageCodeRef
+          (
+            'manageCodeRef' in existing() &&
+            incoming().manageCodeRef == existing().manageCodeRef &&
+            existing().status in ['published', 'pending', 'under_review'] &&
+            incoming().status == 'deleted' &&
+            incoming().deletedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deletedAt', 'updatedAt'])
           )
         );
 
@@ -332,6 +530,27 @@ service cloud.firestore {
         );
     }
 
+    // Atomic message reactions
+    match /message_reactions/{reactionId} {
+      allow get: if isValidId(reactionId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(reactionId) &&
+        isValidReaction(incoming()) &&
+        incoming().createdAt == request.time &&
+        reactionId == incoming().targetId + '_' + incoming().actorId + '_' + incoming().reaction &&
+        exists(/databases/$(database)/documents/messages/$(incoming().targetId)) &&
+        get(/databases/$(database)/documents/messages/$(incoming().targetId)).data.status == 'published';
+
+      allow update: if false;
+
+      allow delete: if isValidId(reactionId) &&
+        (
+          isAdmin() ||
+          exists(/databases/$(database)/documents/messages/$(existing().targetId))
+        );
+    }
+
     // Atomic reply likes
     match /reply_likes/{likeId} {
       allow get: if isValidId(likeId);
@@ -396,7 +615,7 @@ service cloud.firestore {
       allow delete: if isValidId(reportId) && isAdmin();
     }
 
-    // Active blocked words (evaluated on resource.data.active)
+    // Active blocked words / moderation rules
     match /blocked_words/{wordId} {
       allow get: if isValidId(wordId) && (resource == null || existing().active == true || isAdmin());
       allow list: if existing().active == true || isAdmin();
@@ -408,8 +627,24 @@ service cloud.firestore {
         isAdmin() &&
         isValidBlockedWord(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['term', 'normalizedTerm', 'matchType', 'active']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['term', 'normalizedTerm', 'matchType', 'category', 'severity', 'active']);
       allow delete: if isValidId(wordId) && isAdmin();
+    }
+
+    // Protected / reserved recipient names
+    match /protected_names/{nameId} {
+      allow get: if isValidId(nameId) && (resource == null || existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(nameId) &&
+        isAdmin() &&
+        isValidProtectedName(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(nameId) &&
+        isAdmin() &&
+        isValidProtectedName(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'normalizedName', 'mode', 'active']);
+      allow delete: if isValidId(nameId) && isAdmin();
     }
 
     // Banned hashes (non-listable by public)
@@ -444,9 +679,66 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'preModerationEnabled', 'autoHideReportThreshold', 'showTrendingNames',
-          'submissionsEnabled', 'maxMessageLength', 'maxReplyLength', 'updatedAt'
+          'submissionsEnabled', 'maxMessageLength', 'maxReplyLength',
+          'bannerEnabled', 'bannerText', 'termsVersion',
+          'announcementEnabled', 'announcementText',
+          'repliesEnabled', 'reactionsEnabled', 'scheduledMessagesEnabled',
+          'maintenanceMode', 'allowEditRecipientName', 'severeStrikeThreshold',
+          'blockSocialHandles', 'showLiveStats', 'showQuranCard',
+          'socialX', 'socialInstagram', 'socialTiktok', 'socialYoutube', 'socialSnapchat',
+          'contactEmail', 'supportEmail', 'supportAccounts', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // Scheduled / timed site announcements (public reads only active items; admin manages all)
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (resource == null || existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isValidId(announcementId) &&
+        isAdmin() &&
+        isValidAnnouncement(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(announcementId) &&
+        isAdmin() &&
+        isValidAnnouncement(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(announcementId) && isAdmin();
+    }
+
+    // Public Features Showcase (public reads strictly visible & non-hidden items; admin manages all)
+    match /site_features/{featureId} {
+      allow get: if isValidId(featureId) &&
+        (resource == null || (existing().isVisible == true && existing().status != 'hidden') || isAdmin());
+      allow list: if (existing().isVisible == true && existing().status != 'hidden') || isAdmin();
+      allow create: if isValidId(featureId) &&
+        isAdmin() &&
+        isValidSiteFeature(incoming()) &&
+        incoming().slug == featureId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(featureId) &&
+        isAdmin() &&
+        isValidSiteFeature(incoming()) &&
+        incoming().slug == existing().slug &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(featureId) && isAdmin();
+    }
+
+    // Ephemeral anonymous online visitor heartbeats (zero PII, zero IPs, random tab UUID only)
+    match /presence/{sessionId} {
+      allow get: if isValidId(sessionId);
+      allow list: if true;
+      allow create, update: if isValidId(sessionId) &&
+        sessionId.size() >= 12 &&
+        sessionId.size() <= 64 &&
+        incoming().keys().hasAll(['lastSeen']) &&
+        incoming().keys().hasOnly(['lastSeen']) &&
+        incoming().lastSeen == request.time;
+      allow delete: if isValidId(sessionId) && sessionId.size() >= 12 && sessionId.size() <= 64;
     }
 
     // Admin RBAC allowlist

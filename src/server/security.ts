@@ -253,16 +253,16 @@ export const createMessageSchema = z.object({
     .string()
     .transform((v) => sanitizeTextInput(v, 0))
     .refine((v) => v.length >= 2 && v.length <= 50, {
-      message: 'اسم المستلم يجب أن يكون بين حرفين و50 حرفاً',
+      message: 'اسم المستلم لازم يكون بين حرفين و50 حرف',
     })
     .refine((v) => normalizeName(v).length >= 2, {
-      message: 'يرجى إدخال اسم مستلم صالح',
+      message: 'اكتب اسم مستلم واضح وصحيح',
     }),
   body: z
     .string()
     .transform((v) => sanitizeTextInput(v, 2))
     .refine((v) => v.length >= 5 && v.length <= 600, {
-      message: 'نص الرسالة يجب أن يكون بين 5 و600 حرف',
+      message: 'نص الرسالة لازم يكون بين 5 و600 حرف',
     }),
   cardStyle: z.enum(CARD_STYLES).default('default'),
   turnstileToken: z.string().optional(),
@@ -275,7 +275,7 @@ export const createReplySchema = z.object({
     .string()
     .transform((v) => sanitizeTextInput(v, 2))
     .refine((v) => v.length >= 2 && v.length <= 400, {
-      message: 'الرد يجب أن يكون بين حرفين و400 حرف',
+      message: 'الرد لازم يكون بين حرفين و400 حرف',
     }),
   turnstileToken: z.string().optional(),
   website: z.string().optional(), // Honeypot

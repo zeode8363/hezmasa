@@ -1,28 +1,40 @@
-export function HezmaLogo({ className = 'w-8 h-8' }: { className?: string }) {
+interface HezmaLogoProps {
+  className?: string;
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+  variant?: 'auto' | 'light' | 'dark' | 'primary' | 'ruby';
+}
+
+const SIZE_CLASSES: Record<NonNullable<HezmaLogoProps['size']>, string> = {
+  xs: 'h-6 w-[64px]',
+  sm: 'h-8 w-[85px]',
+  md: 'h-11 w-[116px]',
+  lg: 'h-14 w-[148px]',
+};
+
+const VARIANT_CLASSES: Record<NonNullable<HezmaLogoProps['variant']>, string> = {
+  auto: 'bg-[#791C2E] dark:bg-[#F8F6EF]',
+  primary: 'bg-[#791C2E]',
+  ruby: 'bg-[#C42348]',
+  light: 'bg-[#F8F6EF]',
+  dark: 'bg-[#36171D]',
+};
+
+/**
+ * Official Hezma vector logo (`viewBox="0 0 1024 386"`, aspect ~2.65:1).
+ * Uses a same-origin CSS mask-image on the official SVG so it renders on a
+ * 100% transparent background with exact Royal Garnet / Bone White colors
+ * and zero black tint or white pill box artifacts across Safari, Chrome, and Firefox.
+ */
+export function HezmaLogo({
+  className = '',
+  size = 'sm',
+  variant = 'auto',
+}: HezmaLogoProps) {
   return (
-    <svg
-      viewBox="0 0 36 36"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden="true"
-    >
-      <rect
-        x="2"
-        y="4"
-        width="32"
-        height="28"
-        rx="7"
-        className="fill-[#791C2E] dark:fill-[#B5334C]"
-      />
-      <path
-        d="M7 11.5L18 19.5L29 11.5"
-        stroke="#FFFFFF"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="18" cy="24.5" r="2.2" fill="#F5ECEE" />
-    </svg>
+    <span
+      role="img"
+      aria-label="شعار حزمة"
+      className={`hezma-logo-mask shrink-0 select-none ${SIZE_CLASSES[size]} ${VARIANT_CLASSES[variant]} ${className}`}
+    />
   );
 }

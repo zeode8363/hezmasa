@@ -9,6 +9,7 @@ const FIREBASE_PROJECT_ID =
   process.env['VITE_FIREBASE_PROJECT_ID']?.trim() ||
   'gen-lang-client-0077585102';
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const MANAGE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 interface VerifiedToken {
   uid: string;
@@ -36,6 +37,12 @@ function getHashSecret(): string {
   return ephemeralSecret;
 }
 
+function getManageCodeSecret(): string {
+  const explicit = process.env['MANAGE_CODE_SECRET']?.trim();
+  if (explicit && explicit.length >= 16) return explicit;
+  return getHashSecret();
+}
+
 function getAdminSlug(): string {
   const configured = process.env['ADMIN_ROUTE_SLUG']?.trim();
   return configured && configured.length >= 4 ? configured : 'ops-hezma';
@@ -49,6 +56,26 @@ function getAllowlistedEmails(): Set<string> {
       .map((s) => s.trim().replace(/^["']|["']$/g, '').toLowerCase())
       .filter(Boolean),
   );
+}
+
+function getClientIp(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  return (
+    (typeof req.headers['cf-connecting-ip'] === 'string' && req.headers['cf-connecting-ip'].trim()) ||
+    (typeof xff === 'string' ? xff.split(',')[0]?.trim() : '') ||
+    req.ip ||
+    '0.0.0.0'
+  );
+}
+
+function getActorHash(req: Request): string {
+  const ip = getClientIp(req);
+  const ua = req.headers['user-agent'] || 'unknown';
+  const day = new Date().toISOString().slice(0, 10);
+  return crypto
+    .createHmac('sha256', getHashSecret())
+    .update(`${ip}|${ua}|${day}`)
+    .digest('hex');
 }
 
 function checkRateLimit(key: string, maxRequests: number, windowMs: number) {
@@ -66,6 +93,58 @@ function checkRateLimit(key: string, maxRequests: number, windowMs: number) {
   timestamps.push(now);
   rateStore.set(key, timestamps);
   return { allowed: true, retryAfterSeconds: 0 };
+}
+
+function generateManageCode(): string {
+  const len = MANAGE_CODE_ALPHABET.length;
+  const maxValid = Math.floor(256 / len) * len;
+  let chars = '';
+  while (chars.length < 12) {
+    const bytes = crypto.randomBytes(24);
+    for (let i = 0; i < bytes.length && chars.length < 12; i++) {
+      if (bytes[i] < maxValid) chars += MANAGE_CODE_ALPHABET[bytes[i] % len];
+    }
+  }
+  return `HZM-${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}`;
+}
+
+function normalizeManageCode(raw: string): string {
+  return raw
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .trim();
+}
+
+function isManageCodeValid(raw: string): boolean {
+  const norm = normalizeManageCode(raw);
+  return /^HZM-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/.test(
+    norm,
+  );
+}
+
+function hashManageCode(raw: string): string {
+  return crypto
+    .createHmac('sha256', getManageCodeSecret())
+    .update(normalizeManageCode(raw))
+    .digest('hex');
+}
+
+async function verifyTurnstile(token: string, ip: string): Promise<boolean> {
+  const secret = process.env['TURNSTILE_SECRET_KEY']?.trim();
+  if (!secret) return true;
+  if (!token) return false;
+  const form = new URLSearchParams();
+  form.set('secret', secret);
+  form.set('response', token);
+  form.set('remoteip', ip);
+  const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+    method: 'POST',
+    body: form,
+  });
+  const data = (await verifyRes.json().catch(() => ({}))) as { success?: boolean };
+  return verifyRes.ok && Boolean(data.success);
 }
 
 function decodeBase64Url(segment: string): Buffer {
@@ -252,12 +331,12 @@ function verifyTotpSessionToken(token: string | undefined, expectedUid: string):
 async function requireAdminAuth(req: AdminReq, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'غير مصرح: يرجى تسجيل الدخول' });
+    res.status(401).json({ error: 'ما أنت مسجّل دخول، سجّل أول' });
     return;
   }
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) {
-    res.status(401).json({ error: 'غير مصرح: رمز دخول مفقود' });
+    res.status(401).json({ error: 'رمز الدخول ناقص' });
     return;
   }
   try {
@@ -265,7 +344,7 @@ async function requireAdminAuth(req: AdminReq, res: Response, next: NextFunction
     const email = (decoded.email ?? '').toLowerCase();
     const allowlist = getAllowlistedEmails();
     if (!decoded.email_verified || !email || !allowlist.has(email)) {
-      res.status(403).json({ error: 'صلاحيات الإدارة مطلوبة للوصول إلى هذه اللوحة' });
+      res.status(403).json({ error: 'ما عندك صلاحية الدخول للوحة التحكم' });
       return;
     }
     req.user = decoded;
@@ -273,7 +352,7 @@ async function requireAdminAuth(req: AdminReq, res: Response, next: NextFunction
     next();
   } catch (err) {
     console.error('Vercel admin auth check failed:', err);
-    res.status(401).json({ error: 'انتهت جلسة الدخول أو الرمز غير صالح' });
+    res.status(401).json({ error: 'انتهت جلستك أو الرمز مو صالح، سجّل دخول مرة ثانية' });
   }
 }
 
@@ -282,11 +361,16 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
 
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
   next();
 });
 
@@ -295,52 +379,91 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.post('/api/security/preflight', async (req, res) => {
-  const xff = req.headers['x-forwarded-for'];
-  const ip =
-    (typeof req.headers['cf-connecting-ip'] === 'string' && req.headers['cf-connecting-ip'].trim()) ||
-    (typeof xff === 'string' ? xff.split(',')[0]?.trim() : '') ||
-    req.ip ||
-    '0.0.0.0';
-  const ua = req.headers['user-agent'] || 'unknown';
-  const day = new Date().toISOString().slice(0, 10);
-  const actorHash = crypto
-    .createHmac('sha256', getHashSecret())
-    .update(`${ip}|${ua}|${day}`)
-    .digest('hex');
-
+  const ip = getClientIp(req);
+  const actorHash = getActorHash(req);
   const action = typeof req.body?.action === 'string' ? req.body.action : 'submit';
   const maxPerHour = action === 'create_message' ? 12 : action === 'create_reply' ? 20 : 15;
   const rl = checkRateLimit(`${action}:${actorHash}`, maxPerHour, 60 * 60_000);
   if (!rl.allowed) {
     res.status(429).json({
-      error: `تم تجاوز الحد المؤقت للإرسال. حاول مجدداً بعد ${rl.retryAfterSeconds} ثانية.`,
+      error: `هدّي شوي! أرسلت كثير، حاول مرة ثانية بعد ${rl.retryAfterSeconds} ثانية.`,
     });
     return;
   }
 
-  const secret = process.env['TURNSTILE_SECRET_KEY']?.trim();
-  if (secret) {
-    const token = typeof req.body?.turnstileToken === 'string' ? req.body.turnstileToken.trim() : '';
-    if (!token) {
-      res.status(400).json({ error: 'فشل التحقق الأمني، يرجى المحاولة مرة أخرى' });
-      return;
-    }
-    const form = new URLSearchParams();
-    form.set('secret', secret);
-    form.set('response', token);
-    form.set('remoteip', ip);
-    const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST',
-      body: form,
-    });
-    const data = (await verifyRes.json().catch(() => ({}))) as { success?: boolean };
-    if (!verifyRes.ok || !data.success) {
-      res.status(400).json({ error: 'فشل التحقق الأمني، يرجى المحاولة مرة أخرى' });
-      return;
-    }
+  const token = typeof req.body?.turnstileToken === 'string' ? req.body.turnstileToken.trim() : '';
+  const ok = await verifyTurnstile(token, ip);
+  if (!ok) {
+    res.status(400).json({ error: 'ما ضبط التحقق الأمني، جرّب مرة ثانية' });
+    return;
   }
 
   res.json({ ok: true });
+});
+
+app.post('/api/manage/generate', (req, res) => {
+  const actorHash = getActorHash(req);
+  const rl = checkRateLimit(`manage_gen:${actorHash}`, 15, 60 * 60_000);
+  if (!rl.allowed) {
+    res.status(429).json({
+      error: `هدّي شوي! حاول مرة ثانية بعد ${rl.retryAfterSeconds} ثانية.`,
+    });
+    return;
+  }
+  const rawCode = generateManageCode();
+  const codeHash = hashManageCode(rawCode);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ rawCode, codeHash });
+});
+
+app.post('/api/manage/hash', async (req, res) => {
+  const ip = getClientIp(req);
+  const actorHash = getActorHash(req);
+  const rl = checkRateLimit(`manage_lookup:${actorHash}`, 5, 15 * 60_000);
+  if (!rl.allowed) {
+    res.status(429).json({
+      error: `حاولت كثير.. انتظر ${rl.retryAfterSeconds} ثانية وجرّب مرة ثانية.`,
+    });
+    return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 250));
+
+  const code = typeof req.body?.code === 'string' ? req.body.code : '';
+  const token = typeof req.body?.turnstileToken === 'string' ? req.body.turnstileToken.trim() : '';
+  const ok = await verifyTurnstile(token, ip);
+  if (!ok) {
+    res.status(400).json({ error: 'ما ضبط التحقق الأمني، جرّب مرة ثانية' });
+    return;
+  }
+  if (!isManageCodeValid(code)) {
+    res.status(400).json({ error: 'صيغة الكود مو صحيحة. مثال: HZM-XXXX-XXXX-XXXX' });
+    return;
+  }
+  const codeHash = hashManageCode(code);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ codeHash });
+});
+
+app.get('/api/og/features', (_req, res) => {
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg width="1200" height="630" viewBox="0 0 1200 630" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1200" height="630" fill="#F8F6EF"/>
+  <rect x="44" y="44" width="1112" height="542" rx="28" fill="#FFFFFF" stroke="#EDE8D0" stroke-width="3"/>
+  <rect x="44" y="44" width="1112" height="14" rx="7" fill="#791C2E"/>
+  <rect x="88" y="96" width="152" height="48" rx="12" fill="#791C2E"/>
+  <text x="164" y="128" text-anchor="middle" fill="#FFFFFF" font-family="sans-serif" font-size="23" font-weight="700">حزمة</text>
+  <text x="1112" y="128" text-anchor="end" fill="#C42348" font-family="monospace" font-size="22" font-weight="700">hezma.sa/features</text>
+  <text x="1112" y="255" text-anchor="end" fill="#791C2E" font-family="sans-serif" font-size="44" font-weight="800">مميزات حِزْمَة</text>
+  <text x="1112" y="328" text-anchor="end" fill="#36171D" font-family="sans-serif" font-size="30" font-weight="600">كل اللي يميز منصتنا.. بمكان واحد</text>
+  <text x="1112" y="385" text-anchor="end" fill="#6E4F55" font-family="sans-serif" font-size="22">رسايل مجهولة • كود سري للتعديل والحذف • بحث بالاسم فقط • بطاقات ستوري بـ QR</text>
+  <rect x="680" y="425" width="432" height="48" rx="12" fill="#EDE8D0"/>
+  <text x="896" y="457" text-anchor="middle" fill="#36171D" font-family="sans-serif" font-size="20" font-weight="600">﴿مَا يَلْفِظُ مِن قَوْلٍ إِلَّا لَدَيْهِ رَقِيبٌ عَتِيدٌ﴾</text>
+  <line x1="88" y1="506" x2="1112" y2="506" stroke="#EDE8D0" stroke-width="2"/>
+  <text x="1112" y="548" text-anchor="end" fill="#36171D" opacity="0.72" font-family="sans-serif" font-size="22">حِزْمَة | رسايل مجهولة.. توصلك باسمك</text>
+</svg>`;
+  res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(svg);
 });
 
 app.get('/api/og/:code', (req, res) => {
@@ -351,13 +474,16 @@ app.get('/api/og/:code', (req, res) => {
   const label = safeCode ? `hezma.sa/${safeCode}` : 'hezma.sa';
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg width="1200" height="630" viewBox="0 0 1200 630" xmlns="http://www.w3.org/2000/svg">
-  <rect width="1200" height="630" fill="#FAF9F6"/>
-  <rect x="48" y="48" width="1104" height="534" rx="28" fill="#FFFFFF" stroke="#EAE4E0" stroke-width="2"/>
-  <rect x="88" y="88" width="136" height="44" rx="10" fill="#791C2E"/>
-  <text x="156" y="117" text-anchor="middle" fill="#FFFFFF" font-family="sans-serif" font-size="22" font-weight="700">حزمة</text>
-  <text x="1112" y="118" text-anchor="end" fill="#6B5E62" font-family="monospace" font-size="22">${label}</text>
-  <text x="1112" y="275" text-anchor="end" fill="#791C2E" font-family="sans-serif" font-size="34" font-weight="700">رسالة مجهولة عبر منصة حزمة</text>
-  <text x="1112" y="345" text-anchor="end" fill="#1A1416" font-family="sans-serif" font-size="28" font-weight="500">كلماتٌ صادقة بانتظار أصحابها · اقرأ الرسالة أو ابحث باسمك</text>
+  <rect width="1200" height="630" fill="#F8F6EF"/>
+  <rect x="44" y="44" width="1112" height="542" rx="28" fill="#FFFFFF" stroke="#EDE8D0" stroke-width="3"/>
+  <rect x="44" y="44" width="1112" height="14" rx="7" fill="#791C2E"/>
+  <rect x="88" y="96" width="136" height="46" rx="12" fill="#791C2E"/>
+  <text x="156" y="126" text-anchor="middle" fill="#FFFFFF" font-family="sans-serif" font-size="22" font-weight="700">حزمة</text>
+  <text x="1112" y="128" text-anchor="end" fill="#791C2E" font-family="monospace" font-size="22" font-weight="700">${label}</text>
+  <text x="1112" y="275" text-anchor="end" fill="#791C2E" font-family="sans-serif" font-size="38" font-weight="700">رسالة مجهولة في حِزْمَة</text>
+  <text x="1112" y="345" text-anchor="end" fill="#36171D" font-family="sans-serif" font-size="28" font-weight="500">اضغط عشان تقرأ وش مكتوب فيها أو دوّر على اسمك</text>
+  <rect x="740" y="405" width="372" height="48" rx="12" fill="#EDE8D0"/>
+  <text x="926" y="437" text-anchor="middle" fill="#36171D" font-family="sans-serif" font-size="20" font-weight="600">﴿مَا يَلْفِظُ مِن قَوْلٍ إِلَّا لَدَيْهِ رَقِيبٌ عَتِيدٌ﴾</text>
 </svg>`;
   res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=300');
@@ -365,14 +491,15 @@ app.get('/api/og/:code', (req, res) => {
 });
 
 app.get('/robots.txt', (_req, res) => {
+  const adminSlug = getAdminSlug();
   res.type('text/plain').send(
-    `User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${process.env['APP_URL'] || 'https://hezma.sa'}/sitemap.xml\n`,
+    `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /${adminSlug}\nSitemap: ${process.env['APP_URL'] || 'https://hezma.sa'}/sitemap.xml\n`,
   );
 });
 
 app.get('/sitemap.xml', (_req, res) => {
   const baseUrl = (process.env['APP_URL'] || 'https://hezma.sa').replace(/\/$/, '');
-  const staticPages = ['', '/send', '/about', '/terms', '/privacy', '/guidelines'];
+  const staticPages = ['', '/send', '/features', '/about', '/terms', '/privacy', '/guidelines'];
   const urls = staticPages
     .map((p) => `<url><loc>${baseUrl}${p}</loc><changefreq>daily</changefreq></url>`)
     .join('');
@@ -383,15 +510,23 @@ app.get('/sitemap.xml', (_req, res) => {
 
 app.get('/manifest.webmanifest', (_req, res) => {
   res.type('application/manifest+json').json({
-    name: 'حزمة | Hezma',
-    short_name: 'حزمة',
-    description: 'منصة عربية أنيقة للرسائل المجهولة الموجهة بالاسم',
+    name: 'حِزْمَة | رسايل مجهولة باسمك',
+    short_name: 'حِزْمَة',
+    description: 'دوّر على اسمك وشوف إذا فيه رسالة مجهولة تنتظرك في حِزْمَة، أو اكتب اللي بخاطرك لأي شخص بسرية تامة.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#FFFFFF',
+    background_color: '#F8F6EF',
     theme_color: '#791C2E',
     lang: 'ar',
     dir: 'rtl',
+    icons: [
+      {
+        src: 'https://cdn.hezma.sa/images/favicon.svg',
+        sizes: 'any',
+        type: 'image/svg+xml',
+        purpose: 'any maskable',
+      },
+    ],
   });
 });
 
@@ -429,7 +564,7 @@ app.post('/api/admin/totp/setup', requireAdminAuth, (req: AdminReq, res) => {
     res.json({ secret, encryptedSecret, otpauthUri });
   } catch (err) {
     console.error('TOTP setup failed:', err);
-    res.status(500).json({ error: 'تعذر إعداد رمز التحقق الثنائي' });
+    res.status(500).json({ error: 'ما قدرنا نجهّز التحقق الثنائي، جرّب مرة ثانية' });
   }
 });
 
@@ -438,7 +573,7 @@ app.post('/api/admin/totp/verify', requireAdminAuth, (req: AdminReq, res) => {
     const rl = checkRateLimit(`totp:${req.user!.uid}`, 10, 15 * 60_000);
     if (!rl.allowed) {
       res.status(429).json({
-        error: `تم تجاوز عدد محاولات التحقق. حاول بعد ${rl.retryAfterSeconds} ثانية.`,
+        error: `حاولت كثير.. انتظر ${rl.retryAfterSeconds} ثانية وجرّب مرة ثانية.`,
       });
       return;
     }
@@ -446,19 +581,19 @@ app.post('/api/admin/totp/verify', requireAdminAuth, (req: AdminReq, res) => {
     const encryptedSecret =
       typeof req.body?.encryptedSecret === 'string' ? req.body.encryptedSecret : '';
     if (!encryptedSecret) {
-      res.status(400).json({ error: 'يرجى تهيئة المصادقة الثنائية أولاً' });
+      res.status(400).json({ error: 'فعّل المصادقة الثنائية أول' });
       return;
     }
     const secret = decryptSecret(encryptedSecret);
     if (!verifyTotpCode(secret, code)) {
-      res.status(400).json({ error: 'رمز التحقق غير صحيح أو منتهي الصلاحية' });
+      res.status(400).json({ error: 'الكود مو صحيح أو انتهى وقته' });
       return;
     }
     const totpSessionToken = signTotpSessionToken(req.user!.uid);
     res.json({ totpSessionToken, expiresInMinutes: 30 });
   } catch (err) {
     console.error('TOTP verify failed:', err);
-    res.status(500).json({ error: 'تعذر التحقق من الرمز' });
+    res.status(500).json({ error: 'ما قدرنا نتأكد من الكود، جرّب مرة ثانية' });
   }
 });
 

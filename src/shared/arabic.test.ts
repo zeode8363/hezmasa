@@ -31,9 +31,13 @@ test('isValidShortCode rejects ambiguous chars and reserved routes', () => {
   assert.equal(isValidShortCode('search'), false);
 });
 
-test('formatRelativeArabic returns natural Arabic timestamps', () => {
+test('formatRelativeArabic returns natural Saudi Arabic timestamps', () => {
   const now = new Date('2026-12-17T12:00:00Z');
-  assert.equal(formatRelativeArabic('2026-12-17T11:59:45Z', now), 'الآن');
-  assert.equal(formatRelativeArabic('2026-12-17T11:55:00Z', now), 'منذ 5 دقائق');
-  assert.equal(formatRelativeArabic('2026-12-17T10:00:00Z', now), 'منذ ساعتين');
+  assert.equal(formatRelativeArabic('2026-12-17T11:59:45Z', now), 'الحين');
+  assert.equal(formatRelativeArabic('2026-12-17T11:55:00Z', now), 'قبل 5 دقايق');
+  assert.equal(formatRelativeArabic('2026-12-17T11:45:00Z', now), 'قبل 15 دقيقة');
+  assert.equal(formatRelativeArabic('2026-12-17T10:00:00Z', now), 'قبل ساعتين');
+  assert.equal(formatRelativeArabic('2026-12-16T12:00:00Z', now), 'أمس');
+  assert.equal(formatRelativeArabic('2026-12-14T12:00:00Z', now), 'قبل 3 أيام');
+  assert.match(formatRelativeArabic('2026-12-01T12:00:00Z', now), /ديسمبر/);
 });

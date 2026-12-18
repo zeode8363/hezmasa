@@ -1,0 +1,18 @@
+---
+description: Require updating FEATURES_REGISTRY whenever a user-facing feature, public route, or toggleable site setting is added or changed.
+globs:
+  - src/**
+  - api/**
+  - supabase/**
+alwaysApply: false
+---
+
+# Auto Features Sync Rule
+
+Whenever you add, change, or remove a user-facing feature, public route, or toggleable site setting in Hezma (`hezma.sa`):
+
+1. Add or update its entry in `src/config/features-registry.ts` using warm **Saudi White Dialect (اللهجة السعودية البيضاء)**.
+2. Set `addedAt` to today's ISO date (`YYYY-MM-DD`) for new features so the 30-day `جديد` badge and timeline update automatically.
+3. Update `ROUTE_TO_FEATURE_COVERAGE` for any new public route and add the route slug to `RESERVED_SLUGS` in `src/shared/arabic.ts`.
+4. Never expose internal admin slugs, secrets, exact moderation regexes, hash salts, internal table names, or brute-force thresholds.
+5. Run `npm run features:check && npm run features:sync` to verify coverage and registry integrity.

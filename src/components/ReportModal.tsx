@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Flag, X } from 'lucide-react';
+import { AlertCircle, Flag, X } from 'lucide-react';
 import { submitPublicReport } from '../lib/firestore-service.ts';
 import { REPORT_REASONS } from '../shared/arabic.ts';
 import type { ThemeMode } from '../utils/localPrefs.ts';
@@ -15,7 +15,7 @@ interface ReportModalProps {
 
 export function ReportModal({ target, onClose, turnstileSiteKey, theme }: ReportModalProps) {
   const { showToast } = useToast();
-  const [reason, setReason] = useState<string>('abuse');
+  const [reason, setReason] = useState<string>('about_me');
   const [note, setNote] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -34,16 +34,16 @@ export function ReportModal({ target, onClose, turnstileSiteKey, theme }: Report
         turnstileToken,
       });
       if (outcome.alreadyReported) {
-        showToast('لقد قمت بالإبلاغ عن هذا المحتوى مسبقاً');
+        showToast('سبق وبلّغت عنها، وصلنا بلاغك ولا تشيل هم');
       } else if (outcome.autoHidden) {
-        showToast('تم استلام البلاغ وإخفاء المحتوى تلقائياً للمراجعة');
+        showToast('وصل بلاغك العاجل وأخفيناها مؤقتاً لين نراجعها');
       } else {
-        showToast('شكراً لك، تم استلام البلاغ وسيتم مراجعته');
+        showToast('يعطيك العافية، وصل بلاغك وبنراجعه بأقرب وقت');
       }
       setNote('');
       onClose();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'تعذر إرسال البلاغ', 'error');
+      showToast(err instanceof Error ? err.message : 'ما قدرنا نرسل البلاغ الحين، جرّب مرة ثانية', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -54,21 +54,25 @@ export function ReportModal({ target, onClose, turnstileSiteKey, theme }: Report
       role="dialog"
       aria-modal="true"
       aria-label="إبلاغ عن محتوى"
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-[#181213]/65 backdrop-blur-safari flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
-      <div className="bg-white dark:bg-[#181214] border border-[#EAE4E0] dark:border-[#2D2125] rounded-2xl w-full max-w-md p-6 shadow-xl space-y-5">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white dark:bg-[#22191B] border border-[#E4DBC3] dark:border-[#3A262B] rounded-t-3xl sm:rounded-3xl w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain-y hezma-scrollbar-subtle p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl space-y-4"
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Flag className="w-4 h-4 text-[#791C2E] dark:text-[#E37589]" />
-            <h2 className="text-base font-bold text-[#1A1416] dark:text-[#F5F1ED]">
-              إبلاغ عن {target.label}
+            <Flag className="w-4 h-4 text-[#C42348]" />
+            <h2 className="text-base font-bold text-[#791C2E] dark:text-[#F8F6EF]">
+              فيه شي غلط في هالرسالة؟
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق نافذة البلاغ"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#6B5E62] dark:text-[#A9989E]"
+            aria-label="إغلاق"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#6E4F55] dark:text-[#D6C9C4] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -76,16 +80,16 @@ export function ReportModal({ target, onClose, turnstileSiteKey, theme }: Report
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <fieldset className="space-y-2">
-            <legend className="text-xs font-semibold text-[#6B5E62] dark:text-[#A9989E] mb-2">
-              سبب البلاغ
+            <legend className="text-xs font-bold text-[#6E4F55] dark:text-[#D6C9C4] mb-2">
+              وش السبب؟
             </legend>
             {REPORT_REASONS.map((item) => (
               <label
                 key={item.value}
                 className={`flex items-center gap-3 p-3 rounded-xl border text-sm cursor-pointer transition-colors ${
                   reason === item.value
-                    ? 'border-[#791C2E] dark:border-[#B5334C] bg-[#F5ECEE]/60 dark:bg-[#2C151B]'
-                    : 'border-[#EAE4E0] dark:border-[#2D2125] hover:bg-[#FAF9F6] dark:hover:bg-[#1F1619]'
+                    ? 'border-[#C42348] bg-[#EDE8D0]/60 dark:bg-[#2A151A] font-semibold'
+                    : 'border-[#E4DBC3] dark:border-[#3A262B] hover:bg-[#F8F6EF] dark:hover:bg-[#181213]'
                 }`}
               >
                 <input
@@ -94,9 +98,12 @@ export function ReportModal({ target, onClose, turnstileSiteKey, theme }: Report
                   value={item.value}
                   checked={reason === item.value}
                   onChange={() => setReason(item.value)}
-                  className="accent-[#791C2E]"
+                  className="accent-[#C42348]"
                 />
-                <span>{item.label}</span>
+                <span className="flex-1">{item.label}</span>
+                {item.urgent && (
+                  <AlertCircle className="w-4 h-4 text-[#C42348] shrink-0" aria-label="أولوية عاجلة" />
+                )}
               </label>
             ))}
           </fieldset>
@@ -104,9 +111,9 @@ export function ReportModal({ target, onClose, turnstileSiteKey, theme }: Report
           <div>
             <label
               htmlFor="report-note"
-              className="block text-xs font-semibold text-[#6B5E62] dark:text-[#A9989E] mb-1.5"
+              className="block text-xs font-bold text-[#6E4F55] dark:text-[#D6C9C4] mb-1.5"
             >
-              ملاحظة إضافية (اختياري)
+              تفاصيل زيادة (اختياري)
             </label>
             <textarea
               id="report-note"
@@ -114,8 +121,8 @@ export function ReportModal({ target, onClose, turnstileSiteKey, theme }: Report
               maxLength={240}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="أي تفاصيل تساعد فريق المراجعة..."
-              className="w-full p-3 rounded-xl border border-[#EAE4E0] dark:border-[#2D2125] bg-[#FAF9F6] dark:bg-[#120D0F] text-sm focus:outline-none focus:border-[#791C2E]"
+              placeholder="لو فيه شي تحب توضّحه لفريق المراجعة..."
+              className="w-full p-3 rounded-xl border border-[#E4DBC3] dark:border-[#3A262B] bg-[#F8F6EF] dark:bg-[#181213] text-base sm:text-sm focus:outline-none focus:border-[#C42348]"
             />
           </div>
 
@@ -124,9 +131,9 @@ export function ReportModal({ target, onClose, turnstileSiteKey, theme }: Report
           <button
             type="submit"
             disabled={submitting}
-            className="w-full min-h-[44px] rounded-xl bg-[#791C2E] hover:bg-[#5E1523] dark:bg-[#B5334C] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+            className="w-full min-h-[46px] rounded-xl bg-[#C42348] hover:bg-[#A61C3B] text-white text-sm font-bold cursor-pointer disabled:opacity-60"
           >
-            {submitting ? 'جارٍ الإرسال...' : 'إرسال البلاغ'}
+            {submitting ? 'جاري الإرسال...' : 'أرسل البلاغ'}
           </button>
         </form>
       </div>

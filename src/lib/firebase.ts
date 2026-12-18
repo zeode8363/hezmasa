@@ -94,7 +94,7 @@ export async function adminFetch(
   await auth.authStateReady();
   const user = auth.currentUser;
   if (!user) {
-    throw new Error('يجب تسجيل الدخول أولاً');
+    throw new Error('لازم تسجّل دخول أول');
   }
   const token = await user.getIdToken();
   const headers = new Headers(init.headers);

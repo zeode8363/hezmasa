@@ -56,13 +56,13 @@ export const requireAdminAuth = async (
 ): Promise<void> => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'غير مصرح: يرجى تسجيل الدخول' });
+    res.status(401).json({ error: 'ما لك صلاحية: سجّل دخولك أول' });
     return;
   }
 
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) {
-    res.status(401).json({ error: 'غير مصرح: رمز دخول مفقود' });
+    res.status(401).json({ error: 'ما لك صلاحية: رمز الدخول ناقص' });
     return;
   }
 
@@ -72,7 +72,7 @@ export const requireAdminAuth = async (
     const allowlist = getAllowlistedEmails();
 
     if (!decoded.email_verified || !email || !allowlist.has(email)) {
-      res.status(403).json({ error: 'صلاحيات الإدارة مطلوبة للوصول إلى هذه اللوحة' });
+      res.status(403).json({ error: 'هاللوحة مخصصة للإدارة بس' });
       return;
     }
 
@@ -81,6 +81,6 @@ export const requireAdminAuth = async (
     next();
   } catch (error) {
     console.error('Admin auth verification failed:', error);
-    res.status(401).json({ error: 'انتهت جلسة الدخول أو الرمز غير صالح' });
+    res.status(401).json({ error: 'خلصت جلستك أو الرمز مو مضبوط، سجّل دخولك من جديد' });
   }
 };

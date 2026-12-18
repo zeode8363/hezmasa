@@ -1,64 +1,88 @@
-export function Footer({ onNavigate }: { onNavigate: (path: string) => void }) {
+import type { SitePublicConfig } from '../types.ts';
+import { HezmaLogo } from './HezmaLogo.tsx';
+import { SocialContactHub } from './SocialContactHub.tsx';
+
+export function Footer({
+  onNavigate,
+  siteConfig,
+}: {
+  onNavigate: (path: string) => void;
+  siteConfig?: Partial<SitePublicConfig>;
+}) {
   return (
-    <footer className="border-t border-[#EAE4E0] dark:border-[#2D2125] bg-[#FAF9F6] dark:bg-[#120D0F] mt-16">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-base font-bold text-[#1A1416] dark:text-[#F5F1ED]">
-            <span>حزمة</span>
-            <span className="text-[#6B5E62] dark:text-[#A9989E] font-normal text-sm" dir="ltr">
-              hezma.sa
-            </span>
+    <footer className="border-t border-[#E4DBC3] dark:border-[#3A262B] bg-[#EDE8D0]/45 dark:bg-[#140E10] mt-16 pb-20 sm:pb-0">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <HezmaLogo size="sm" />
+              <span className="ltr-isolate text-[#6E4F55] dark:text-[#D6C9C4] font-mono text-xs">
+                hezma.sa
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-[#6E4F55] dark:text-[#D6C9C4]">
+              حِزْمَة — مساحة عربية مجهولة، نحترم خصوصيتك ونحب الكلام الطيب.
+            </p>
           </div>
-          <p className="text-xs sm:text-sm text-[#6B5E62] dark:text-[#A9989E]">
-            منصة رسائل مجهولة بالاسم — خصوصية كاملة بدون حسابات أو تتبع.
-          </p>
+
+          <nav
+            aria-label="روابط التذييل"
+            className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs sm:text-sm text-[#6E4F55] dark:text-[#D6C9C4]"
+          >
+            <a
+              href="/features"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/features');
+              }}
+              className="font-semibold text-[#791C2E] dark:text-[#F4B8C4] hover:text-[#C42348] transition-colors min-h-[36px] inline-flex items-center"
+            >
+              مميزات حِزْمَة
+            </a>
+            <a
+              href="/about"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/about');
+              }}
+              className="hover:text-[#C42348] transition-colors min-h-[36px] inline-flex items-center"
+            >
+              عن حِزْمَة
+            </a>
+            <a
+              href="/guidelines"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/guidelines');
+              }}
+              className="hover:text-[#C42348] transition-colors min-h-[36px] inline-flex items-center"
+            >
+              إرشادات المجتمع
+            </a>
+            <a
+              href="/terms"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/terms');
+              }}
+              className="hover:text-[#C42348] transition-colors min-h-[36px] inline-flex items-center"
+            >
+              شروط الاستخدام
+            </a>
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/privacy');
+              }}
+              className="hover:text-[#C42348] transition-colors min-h-[36px] inline-flex items-center"
+            >
+              سياسة الخصوصية
+            </a>
+          </nav>
         </div>
 
-        <nav
-          aria-label="روابط التذييل"
-          className="flex flex-wrap items-center gap-5 text-xs sm:text-sm text-[#6B5E62] dark:text-[#A9989E]"
-        >
-          <a
-            href="/about"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('/about');
-            }}
-            className="hover:text-[#791C2E] dark:hover:text-[#F5F1ED] transition-colors"
-          >
-            عن المنصة
-          </a>
-          <a
-            href="/guidelines"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('/guidelines');
-            }}
-            className="hover:text-[#791C2E] dark:hover:text-[#F5F1ED] transition-colors"
-          >
-            إرشادات المجتمع
-          </a>
-          <a
-            href="/terms"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('/terms');
-            }}
-            className="hover:text-[#791C2E] dark:hover:text-[#F5F1ED] transition-colors"
-          >
-            شروط الاستخدام
-          </a>
-          <a
-            href="/privacy"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('/privacy');
-            }}
-            className="hover:text-[#791C2E] dark:hover:text-[#F5F1ED] transition-colors"
-          >
-            سياسة الخصوصية
-          </a>
-        </nav>
+        {siteConfig && <SocialContactHub config={siteConfig} variant="footer" />}
       </div>
     </footer>
   );
